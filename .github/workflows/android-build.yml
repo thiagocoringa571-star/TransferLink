@@ -25,17 +25,26 @@ jobs:
         run: |
           unzip -o TransferLink_projeto_com_compilacao_nuvem.zip -d .
           test -f TransferLink/settings.gradle.kts
-          # Align Java compilation with Kotlin JVM target 17
-          sed -i 's/JavaVersion.VERSION_1_8/JavaVersion.VERSION_17/g; s/JavaVersion.VERSION_1_8/JavaVersion.VERSION_17/g' TransferLink/app/build.gradle.kts
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
+      - name: Force Java compilation target 17
+        run: |
+          cat > /tmp/force-jvm.gradle <<'EOF'
+          allprojects {
+              tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {
+                  sourceCompatibility = '17'
+                  targetCompatibility = '17'
+              }
+          }
+          EOF
+
       - name: Build debug APK
         working-directory: TransferLink
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon --init-script /tmp/force-jvm.gradle assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
