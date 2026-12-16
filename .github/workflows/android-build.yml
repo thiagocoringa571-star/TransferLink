@@ -25,6 +25,8 @@ jobs:
         run: |
           unzip -o TransferLink_projeto_com_compilacao_nuvem.zip -d .
           test -f TransferLink/settings.gradle.kts
+          # Align Java compilation with Kotlin JVM target 17
+          sed -i 's/JavaVersion.VERSION_1_8/JavaVersion.VERSION_17/g; s/JavaVersion.VERSION_1_8/JavaVersion.VERSION_17/g' TransferLink/app/build.gradle.kts
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
