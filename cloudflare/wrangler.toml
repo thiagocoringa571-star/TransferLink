@@ -3,13 +3,11 @@ main = "src/index.js"
 compatibility_date = "2026-12-16"
 workers_dev = true
 
-[vars]
-PUBLIC_BASE_URL = "https://transferlink-relay.workers.dev"
-
 [[kv_namespaces]]
 binding = "SESSIONS"
 id = "fc14f328584e4f99aae697f3510ddb07"
 
-[[r2_buckets]]
-binding = "TRANSFERS"
-bucket_name = "transferlink-temporary"
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
