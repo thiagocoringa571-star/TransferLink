@@ -8,7 +8,7 @@ PUBLIC_BASE_URL = "https://transferlink-relay.workers.dev"
 
 [[kv_namespaces]]
 binding = "SESSIONS"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "fc14f328584e4f99aae697f3510ddb07"
 
 [[r2_buckets]]
 binding = "TRANSFERS"
