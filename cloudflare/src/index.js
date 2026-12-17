@@ -1,9 +1,19 @@
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const SESSION_TTL = 2 * 60 * 60;
-const MAX_FILES = 100;
+const MAX_SIGNAL_BYTES = 64 * 1024;
+const MAX_CANDIDATES = 256;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+function withCors(response, origin) {
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", origin || "*");
+  headers.set("access-control-allow-headers", "authorization,content-type");
+  headers.set("access-control-allow-methods", "GET,POST,OPTIONS");
+  headers.set("access-control-max-age", "86400");
+  headers.set("vary", "Origin");
+  return new Response(response.body, { status: response.status, headers });
 }
 function randomToken(bytes = 32) {
   const value = crypto.getRandomValues(new Uint8Array(bytes));
@@ -14,7 +24,7 @@ async function digest(value) {
   return [...new Uint8Array(bytes)].map(x => x.toString(16).padStart(2, "0")).join("");
 }
 function bearer(request) {
-  return (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  return (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
 }
 function validId(value) {
   return /^[a-f0-9-]{36}$/i.test(value || "");
@@ -29,29 +39,55 @@ async function getSession(env, id) {
   }
   return session;
 }
-async function authorized(request, session, role) {
+async function roleFor(request, session) {
   const token = bearer(request);
-  if (!token) return false;
-  return (await digest(token)) === session[role + "TokenHash"];
+  if (!token) return null;
+  const tokenHash = await digest(token);
+  if (tokenHash === session.senderTokenHash) return "sender";
+  if (tokenHash === session.receiverTokenHash) return "receiver";
+  return null;
 }
-function cors(response, origin) {
-  const headers = new Headers(response.headers);
-  headers.set("access-control-allow-origin", origin || "*");
-  headers.set("access-control-allow-headers", "authorization,content-type,x-file-name");
-  headers.set("access-control-allow-methods", "GET,POST,DELETE,OPTIONS");
-  headers.set("vary", "Origin");
-  return new Response(response.body, { status: response.status, headers });
+async function readBody(request) {
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).byteLength > MAX_SIGNAL_BYTES) throw new Error("SIGNAL_TOO_LARGE");
+  return JSON.parse(raw);
 }
-
+function ttlFor(session) {
+  return Math.max(60, Math.floor((session.expiresAt - Date.now()) / 1000));
+}
+async function listCandidates(env, id, role) {
+  const prefix = `s:${id}:candidate:${role}:`;
+  const result = [];
+  let cursor;
+  do {
+    const page = await env.SESSIONS.list({ prefix, cursor, limit: 100 });
+    for (const key of page.keys) {
+      const value = await env.SESSIONS.get(key.name);
+      if (value) result.push({ id: key.name.slice(prefix.length), candidate: JSON.parse(value) });
+      if (result.length >= MAX_CANDIDATES) return result;
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return result;
+}
+async function deleteSessionKeys(env, id) {
+  const prefix = "s:" + id;
+  let cursor;
+  do {
+    const page = await env.SESSIONS.list({ prefix, cursor, limit: 100 });
+    for (const key of page.keys) await env.SESSIONS.delete(key.name);
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+}
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const origin = request.headers.get("origin");
-    if (request.method === "OPTIONS") {
-      return cors(new Response(null, { status: 204 }), origin);
-    }
-
+    if (request.method === "OPTIONS") return withCors(new Response(null, { status: 204 }), origin);
     try {
+      if (url.pathname === "/health" && request.method === "GET") {
+        return withCors(json({ ok: true, service: "transferlink-signaling", storage: "kv-only" }), origin);
+      }
       if (url.pathname === "/api/sessions" && request.method === "POST") {
         const id = crypto.randomUUID();
         const senderToken = randomToken();
@@ -61,67 +97,82 @@ export default {
           senderTokenHash: await digest(senderToken),
           receiverTokenHash: await digest(receiverToken),
           createdAt: Date.now(),
-          expiresAt,
-          files: []
+          expiresAt
         };
         await env.SESSIONS.put("s:" + id, JSON.stringify(session), { expirationTtl: SESSION_TTL });
-        const base = env.PUBLIC_BASE_URL || url.origin;
-        return cors(json({
+        return withCors(json({
           sessionId: id,
-          senderToken,
           receiverToken,
-          senderUrl: base + "/send/" + id + "?token=" + encodeURIComponent(senderToken),
+          senderUrl: url.origin + "/send/" + id + "?token=" + encodeURIComponent(senderToken),
           expiresAt
         }, 201), origin);
       }
-
-      const match = url.pathname.match(/^\/api\/sessions\/([a-f0-9-]{36})(?:\/(upload|status|download\/([a-f0-9-]{36})|finish))?$/i);
-      if (!match) return cors(json({ error: "Rota não encontrada." }, 404), origin);
-      const [, id, action, fileId] = match;
+      const match = url.pathname.match(/^\/api\/sessions\/([a-f0-9-]{36})(?:\/(offer|answer|candidate|signals|close))?$/i);
+      if (!match || !validId(match[1])) {
+        if (url.pathname.startsWith("/send/") && request.method === "GET" && env.ASSETS) {
+          return env.ASSETS.fetch(new Request(new URL("/send.html", url), request));
+        }
+        if (env.ASSETS && request.method === "GET") return env.ASSETS.fetch(request);
+        return withCors(json({ error: "Rota não encontrada." }, 404), origin);
+      }
+      const [, id, action] = match;
       const session = await getSession(env, id);
-      if (!session) return cors(json({ error: "Sessão inexistente ou expirada." }, 410), origin);
+      if (!session) return withCors(json({ error: "Sessão inexistente ou expirada." }, 410), origin);
+      const role = await roleFor(request, session);
+      if (!role) return withCors(json({ error: "Acesso não autorizado." }, 401), origin);
 
-      if (action === "upload" && request.method === "POST") {
-        if (!(await authorized(request, session, "sender"))) return cors(json({ error: "Acesso não autorizado." }, 401), origin);
-        if (session.files.length >= MAX_FILES) return cors(json({ error: "Limite de arquivos atingido." }, 413), origin);
-        const fileIdNew = crypto.randomUUID();
-        const objectKey = id + "/" + fileIdNew;
-        const name = (request.headers.get("x-file-name") || "arquivo.bin").slice(0, 180).replace(/[\\/\0]/g, "_");
-        const size = Number(request.headers.get("content-length") || 0);
-        if (size > 100 * 1024 * 1024) return cors(json({ error: "Arquivo excede o limite inicial de 100 MB." }, 413), origin);
-        await env.TRANSFERS.put(objectKey, request.body, { httpMetadata: { contentType: "application/octet-stream" } });
-        session.files.push({ id: fileIdNew, name, encrypted: true, size, uploadedAt: Date.now() });
-        await env.SESSIONS.put("s:" + id, JSON.stringify(session), { expirationTtl: Math.max(60, Math.floor((session.expiresAt - Date.now()) / 1000)) });
-        return cors(json({ fileId: fileIdNew, accepted: true }, 201), origin);
+      if (action === "signals" && request.method === "GET") {
+        const otherRole = role === "sender" ? "receiver" : "sender";
+        const [offer, answer, candidates] = await Promise.all([
+          env.SESSIONS.get("s:" + id + ":offer"),
+          env.SESSIONS.get("s:" + id + ":answer"),
+          listCandidates(env, id, otherRole)
+        ]);
+        return withCors(json({
+          offer: offer ? JSON.parse(offer) : null,
+          answer: answer ? JSON.parse(answer) : null,
+          candidates
+        }), origin);
       }
-
-      if (action === "status" && request.method === "GET") {
-        if (!(await authorized(request, session, "receiver"))) return cors(json({ error: "Acesso não autorizado." }, 401), origin);
-        return cors(json({ sessionId: id, files: session.files, expiresAt: session.expiresAt }), origin);
+      if (action === "offer" || action === "answer") {
+        const expectedRole = action === "offer" ? "receiver" : "sender";
+        if (request.method !== "POST") return withCors(json({ error: "Método não permitido." }, 405), origin);
+        if (role !== expectedRole) return withCors(json({ error: "Papel não autorizado para esta sinalização." }, 403), origin);
+        const body = await readBody(request);
+        if (!body || body.type !== action || typeof body.sdp !== "string" || body.sdp.length > 50000) {
+          return withCors(json({ error: "Descrição WebRTC inválida." }, 400), origin);
+        }
+        await env.SESSIONS.put("s:" + id + ":" + action, JSON.stringify({ type: body.type, sdp: body.sdp }), {
+          expirationTtl: ttlFor(session)
+        });
+        return withCors(json({ accepted: true }), origin);
       }
-
-      if (action && action.startsWith("download/") && request.method === "GET") {
-        if (!(await authorized(request, session, "receiver"))) return cors(json({ error: "Acesso não autorizado." }, 401), origin);
-        const file = session.files.find(item => item.id === fileId);
-        if (!file) return cors(json({ error: "Arquivo não encontrado." }, 404), origin);
-        const object = await env.TRANSFERS.get(id + "/" + fileId);
-        if (!object) return cors(json({ error: "Arquivo expirado." }, 404), origin);
-        const headers = new Headers();
-        headers.set("content-type", "application/octet-stream");
-        headers.set("content-disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(file.name + ".encrypted"));
-        headers.set("cache-control", "no-store");
-        return cors(new Response(object.body, { headers }), origin);
+      if (action === "candidate" && request.method === "POST") {
+        const body = await readBody(request);
+        if (!body || typeof body.candidate !== "string" || body.candidate.length > 4096) {
+          return withCors(json({ error: "Candidato ICE inválido." }, 400), origin);
+        }
+        const prefix = `s:${id}:candidate:${role}:`;
+        const current = await env.SESSIONS.list({ prefix, limit: 1 });
+        if (current.keys.length >= MAX_CANDIDATES) return withCors(json({ error: "Limite de candidatos ICE atingido." }, 429), origin);
+        const candidate = {
+          candidate: body.candidate,
+          sdpMid: body.sdpMid ?? null,
+          sdpMLineIndex: body.sdpMLineIndex ?? null,
+          usernameFragment: body.usernameFragment ?? null
+        };
+        await env.SESSIONS.put(prefix + crypto.randomUUID(), JSON.stringify(candidate), { expirationTtl: ttlFor(session) });
+        return withCors(json({ accepted: true }), origin);
       }
-
-      if (action === "finish" && request.method === "POST") {
-        if (!(await authorized(request, session, "receiver"))) return cors(json({ error: "Acesso não autorizado." }, 401), origin);
-        await Promise.all(session.files.map(file => env.TRANSFERS.delete(id + "/" + file.id)));
-        await env.SESSIONS.delete("s:" + id);
-        return cors(json({ deleted: true }), origin);
+      if (action === "close" && request.method === "POST") {
+        await deleteSessionKeys(env, id);
+        return withCors(json({ closed: true }), origin);
       }
-      return cors(json({ error: "Método não permitido." }, 405), origin);
-    } catch (_) {
-      return cors(json({ error: "Falha interna ao processar a solicitação." }, 500), origin);
+      return withCors(json({ error: "Método não permitido." }, 405), origin);
+    } catch (error) {
+      if (error?.message === "SIGNAL_TOO_LARGE") return withCors(json({ error: "Sinalização excede o tamanho permitido." }, 413), origin);
+      if (error instanceof SyntaxError) return withCors(json({ error: "JSON inválido." }, 400), origin);
+      return withCors(json({ error: "Falha interna ao processar a solicitação." }, 500), origin);
     }
   }
 };
