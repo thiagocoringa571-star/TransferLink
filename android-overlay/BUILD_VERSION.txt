@@ -1,2 +1,2 @@
-Receiver migration category selection UI
-Commit: 38701f435598df79c75e01ac0ee836dd2e954bad
+Home screen appearance migration category (without lock screen)
+Commit: 1f82f9a6a7e465bacce6984bb521c2623dbbe57d
