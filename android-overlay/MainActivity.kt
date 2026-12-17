@@ -27,7 +27,9 @@ class MainActivity : Activity() {
             "Disponibilidade depende das permissões e dos mecanismos de backup permitidos pelo Android."),
         Category("photos", "Fotos e vídeos", "Arquivos escolhidos e autorizados no celular antigo."),
         Category("audio", "Músicas e áudios", "Arquivos escolhidos e autorizados no celular antigo."),
-        Category("documents", "Documentos, downloads e pastas", "Arquivos escolhidos e autorizados no celular antigo.")
+        Category("documents", "Documentos, downloads e pastas", "Arquivos escolhidos e autorizados no celular antigo."),
+        Category("interface", "Interface e aparência",
+            "Transferir o máximo compatível: papel de parede, organização dos ícones, pastas, atalhos, widgets compatíveis, tamanho da fonte, exibição, toques e tema. Não inclui a tela de bloqueio. A reprodução depende do Android, fabricante e launcher; algumas opções exigem configuração manual no celular novo.")
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
