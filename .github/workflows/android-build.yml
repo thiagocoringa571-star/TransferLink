@@ -25,6 +25,19 @@ jobs:
         run: |
           unzip -o TransferLink_projeto_com_compilacao_nuvem.zip -d .
           test -f TransferLink/settings.gradle.kts
+          test -f TransferLink/app/build.gradle.kts
+
+      - name: Set Android Java compatibility to 17
+        run: |
+          cat >> TransferLink/app/build.gradle.kts <<'EOF'
+
+          android {
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          EOF
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
