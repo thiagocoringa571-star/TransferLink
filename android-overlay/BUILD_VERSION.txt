@@ -1,2 +1,3 @@
 App migration plus home screen layout (excluding lock screen)
 Commit: 7693b28781142a7c562b86619f9c974536afd392.1
+PROMO_SHOPP_AUTH_SCREEN_2026-12-17
