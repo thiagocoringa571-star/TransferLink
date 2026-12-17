@@ -18,7 +18,7 @@ class MainActivity : Activity() {
 
     private val categories = listOf(
         Category("apps", "Aplicativos e dados dos aplicativos",
-            "Meta: levar aplicativos com configurações e dados. A cópia de dados privados e sessões depende de suporte oficial de cada aplicativo e do Android; não será substituída por uma simples lista de reinstalação."),
+            "Identificar os aplicativos instalados no celular antigo e preparar a transferência para o novo. Quando o Android e o aplicativo permitirem, restaurar também configurações e dados; dados privados e sessões podem exigir backup oficial ou novo acesso. A intenção é evitar uma simples lista de reinstalação, mas não é possível garantir cópia automática de todos os aplicativos."),
         Category("accounts", "Contas e e-mails",
             "Preparar contas e configurações por meios oficiais. Senhas e sessões não podem ser extraídas de outros aplicativos."),
         Category("contacts", "Contatos", "Transferência mediante autorização no celular antigo."),
@@ -29,7 +29,7 @@ class MainActivity : Activity() {
         Category("audio", "Músicas e áudios", "Arquivos escolhidos e autorizados no celular antigo."),
         Category("documents", "Documentos, downloads e pastas", "Arquivos escolhidos e autorizados no celular antigo."),
         Category("interface", "Interface e aparência",
-            "Transferir o máximo compatível: papel de parede, organização dos ícones, pastas, atalhos, widgets compatíveis, tamanho da fonte, exibição, toques e tema. Não inclui a tela de bloqueio. A reprodução depende do Android, fabricante e launcher; algumas opções exigem configuração manual no celular novo.")
+            "Reproduzir o máximo possível da tela inicial do celular antigo: papel de parede, ícones dos aplicativos que forem transferidos, posição e organização dos ícones, pastas, atalhos e widgets compatíveis. Também incluir tamanho da fonte, exibição, toques e tema quando permitido. Não inclui a tela de bloqueio. A cópia da disposição depende do Android, fabricante e launcher; algumas opções exigem configuração manual no celular novo.")
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
