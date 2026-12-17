@@ -2,7 +2,7 @@ name: Build TransferLink APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/webrtc-no-r2]
   workflow_dispatch:
 
 permissions:
