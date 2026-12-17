@@ -110,7 +110,7 @@ export default {
       const match = url.pathname.match(/^\/api\/sessions\/([a-f0-9-]{36})(?:\/(offer|answer|candidate|signals|close))?$/i);
       if (!match || !validId(match[1])) {
         if (url.pathname.startsWith("/send/") && request.method === "GET" && env.ASSETS) {
-          return env.ASSETS.fetch(new Request(new URL("/send.html", url), request));
+          return env.ASSETS.fetch(new Request(new URL("/send.html", url).toString(), { method: "GET", headers: request.headers }));
         }
         if (env.ASSETS && request.method === "GET") return env.ASSETS.fetch(request);
         return withCors(json({ error: "Rota não encontrada." }, 404), origin);
@@ -153,7 +153,7 @@ export default {
           return withCors(json({ error: "Candidato ICE inválido." }, 400), origin);
         }
         const prefix = `s:${id}:candidate:${role}:`;
-        const current = await env.SESSIONS.list({ prefix, limit: 1 });
+        const current = await env.SESSIONS.list({ prefix, limit: 1000 });
         if (current.keys.length >= MAX_CANDIDATES) return withCors(json({ error: "Limite de candidatos ICE atingido." }, 429), origin);
         const candidate = {
           candidate: body.candidate,
