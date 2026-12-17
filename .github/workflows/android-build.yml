@@ -27,6 +27,18 @@ jobs:
           test -f TransferLink/settings.gradle.kts
           test -f TransferLink/app/build.gradle.kts
 
+      - name: Apply TransferLink migration center
+        run: |
+          mkdir -p TransferLink/app/src/main/java/com/transferlink/app
+          cp android-overlay/MainActivity.kt TransferLink/app/src/main/java/com/transferlink/app/MainActivity.kt
+          cp android-overlay/AndroidManifest.xml TransferLink/app/src/main/AndroidManifest.xml
+          cat >> TransferLink/app/build.gradle.kts <<'EOF'
+
+          dependencies {
+              implementation("androidx.biometric:biometric:1.1.0")
+          }
+          EOF
+
       - name: Set Android Java compatibility to 17
         run: |
           cat >> TransferLink/app/build.gradle.kts <<'EOF'
