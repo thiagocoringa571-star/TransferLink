@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>TransferLink — Enviar arquivos</title>
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#17202a;background:#f3f6fa}
+*{box-sizing:border-box}body{margin:0;padding:24px 16px}.card{max-width:620px;margin:5vh auto;background:white;border:1px solid #dce3eb;border-radius:18px;padding:24px;box-shadow:0 8px 28px #14263b12}
+h1{margin:0 0 8px;font-size:1.6rem}p{line-height:1.5;color:#526170}.status{padding:12px;border-radius:10px;background:#eef4fb;margin:18px 0;font-size:.95rem}
+input[type=file]{display:block;width:100%;margin:18px 0;padding:14px;border:1px dashed #9aaaba;border-radius:10px}
+button{border:0;border-radius:10px;padding:13px 18px;background:#1769e0;color:white;font-weight:650;font-size:1rem;width:100%}button:disabled{opacity:.45}
+small{display:block;color:#64748b;margin-top:18px;line-height:1.45}
+</style>
+</head>
+<body>
+<main class="card">
+<h1>TransferLink</h1>
+<p>Selecione os arquivos que deseja enviar para o Android receptor. Mantenha esta página aberta até a conclusão.</p>
+<div id="status" class="status" role="status">Preparando conexão segura…</div>
+<input id="files" type="file" multiple disabled>
+<button id="send" disabled>Enviar arquivos selecionados</button>
+<small>Os arquivos são enviados por um canal WebRTC criptografado entre os aparelhos. Esta página não envia o conteúdo dos arquivos para o armazenamento da Cloudflare. A conexão direta pode não funcionar em algumas redes restritivas.</small>
+</main>
+<script>
+(() => {
+  const statusEl = document.getElementById("status");
+  const fileInput = document.getElementById("files");
+  const sendButton = document.getElementById("send");
+  const parts = location.pathname.split("/").filter(Boolean);
+  const sessionId = parts[1] || "";
+  const token = new URLSearchParams(location.search).get("token") || "";
+  const api = location.origin + "/api/sessions/" + encodeURIComponent(sessionId);
+  const seenCandidates = new Set();
+  let pc;
+  let channel;
+  let remoteDescriptionSet = false;
+  let running = false;
+
+  function status(message) { statusEl.textContent = message; }
+  function authHeaders(jsonBody = false) {
+    const headers = { Authorization: "Bearer " + token };
+    if (jsonBody) headers["Content-Type"] = "application/json";
+    return headers;
+  }
+  async function apiGet(path) {
+    const response = await fetch(api + path, { headers: authHeaders(), cache: "no-store" });
+    if (!response.ok) throw new Error("Falha na comunicação (" + response.status + ").");
+    return response.json();
+  }
+  async function apiPost(path, data) {
+    const response = await fetch(api + path, {
+      method: "POST", headers: authHeaders(true), body: JSON.stringify(data)
+    });
+    if (!response.ok) throw new Error("Falha na comunicação (" + response.status + ").");
+    return response.json();
+  }
+  async function addRemoteCandidates(items) {
+    if (!remoteDescriptionSet) return;
+    for (const item of items || []) {
+      if (seenCandidates.has(item.id)) continue;
+      seenCandidates.add(item.id);
+      try { await pc.addIceCandidate(item.candidate); } catch (_) {}
+    }
+  }
+  async function pollSignals() {
+    const signals = await apiGet("/signals");
+    if (signals.offer && !remoteDescriptionSet) {
+      await pc.setRemoteDescription(signals.offer);
+      remoteDescriptionSet = true;
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await apiPost("/answer", { type: pc.localDescription.type, sdp: pc.localDescription.sdp });
+      status("Resposta enviada. Aguardando a conexão entre os aparelhos…");
+    }
+    await addRemoteCandidates(signals.candidates);
+  }
+  function setupChannel(dataChannel) {
+    channel = dataChannel;
+    channel.binaryType = "arraybuffer";
+    channel.bufferedAmountLowThreshold = 256 * 1024;
+    channel.onopen = () => {
+      status("Conectado ao Android receptor. Você já pode selecionar os arquivos.");
+      fileInput.disabled = false;
+      sendButton.disabled = false;
+    };
+    channel.onclose = () => {
+      fileInput.disabled = true;
+      sendButton.disabled = true;
+      status("A conexão foi encerrada.");
+    };
+    channel.onerror = () => status("Ocorreu um erro no canal de transferência.");
+  }
+  function waitForBuffer() {
+    if (channel.bufferedAmount <= 1024 * 1024) return Promise.resolve();
+    return new Promise(resolve => channel.addEventListener("bufferedamountlow", resolve, { once: true }));
+  }
+  async function sendFiles() {
+    if (!channel || channel.readyState !== "open" || running) return;
+    const files = Array.from(fileInput.files || []);
+    if (!files.length) { status("Escolha pelo menos um arquivo."); return; }
+    running = true;
+    sendButton.disabled = true;
+    fileInput.disabled = true;
+    try {
+      for (const file of files) {
+        channel.send(JSON.stringify({ type: "file-start", name: file.name, size: file.size, mime: file.type || "application/octet-stream" }));
+        const chunkSize = 16 * 1024;
+        let sent = 0;
+        while (sent < file.size) {
+          await waitForBuffer();
+          const chunk = await file.slice(sent, Math.min(sent + chunkSize, file.size)).arrayBuffer();
+          channel.send(chunk);
+          sent += chunk.byteLength;
+          status("Enviando " + file.name + " — " + Math.floor((sent / Math.max(file.size, 1)) * 100) + "%");
+        }
+        channel.send(JSON.stringify({ type: "file-end", name: file.name, size: file.size }));
+      }
+      status("Arquivos enviados ao receptor. Aguarde a confirmação no aplicativo.");
+    } catch (error) {
+      status(error.message || "Não foi possível enviar os arquivos.");
+    } finally {
+      running = false;
+      sendButton.disabled = channel?.readyState !== "open";
+      fileInput.disabled = channel?.readyState !== "open";
+    }
+  }
+  async function start() {
+    if (!sessionId || !token || !("RTCPeerConnection" in window)) {
+      status("Link inválido ou navegador sem suporte a WebRTC.");
+      return;
+    }
+    pc = new RTCPeerConnection({
+      iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+    });
+    pc.onicecandidate = async event => {
+      if (!event.candidate) return;
+      try { await apiPost("/candidate", event.candidate.toJSON()); }
+      catch (error) { status(error.message); }
+    };
+    pc.ondatachannel = event => setupChannel(event.channel);
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed") status("A conexão direta falhou nesta rede. Pode ser necessário um serviço TURN.");
+      else if (pc.connectionState === "disconnected") status("Conexão interrompida. Tentando recuperar…");
+    };
+    status("Link validado. Aguardando o Android receptor iniciar a conexão…");
+    while (!["connected", "closed"].includes(pc.connectionState)) {
+      await pollSignals();
+      if (pc.connectionState === "connected") break;
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+  }
+  sendButton.addEventListener("click", sendFiles);
+  start().catch(error => status(error.message || "Não foi possível iniciar a conexão."));
+  window.addEventListener("pagehide", () => { try { pc?.close(); } catch (_) {} });
+})();
+</script>
+</body>
+</html>
