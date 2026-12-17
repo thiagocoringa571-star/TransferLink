@@ -56,3 +56,14 @@ O Worker usa a URL de origem recebida na requisição para gerar o link de envio
 - A página web não envia o conteúdo do arquivo ao Worker.
 - O cofre privado Android permanece separado e não deve importar senhas bancárias, sessões ou dados internos de outros aplicativos.
 - Não usar com dados pessoais até que o receptor Android seja implementado e os testes ponta a ponta sejam concluídos.
+
+## Receptor Android — primeira peça de gravação
+
+Foi adicionada a classe `android-overlay/IncomingFileAssembler.kt` como componente isolado de recepção:
+- grava os blocos recebidos progressivamente em uma pasta escolhida pelo usuário via Storage Access Framework (SAF), sem carregar o arquivo inteiro na memória;
+- valida nome, tipo MIME, tamanho declarado e sequência de início/blocos/fim;
+- limita cada arquivo a 20 GiB e cada sessão a 1.000 arquivos;
+- calcula SHA-256 durante a gravação e valida o hash quando o remetente o fornecer;
+- remove o arquivo incompleto em caso de cancelamento ou falha de integridade.
+
+**Ainda não integrado:** a classe ainda não está ligada à tela Android, à seleção da pasta SAF nem ao WebRTC DataChannel. A página web atual também ainda não envia SHA-256 nem espera confirmação de gravação. Portanto, esta adição é um componente de base, não uma transferência funcional. A integração deve implementar controle de fluxo/pausa enquanto o usuário escolhe a pasta, confirmação por arquivo, retomada e testes com arquivos grandes antes de uso com dados pessoais.
