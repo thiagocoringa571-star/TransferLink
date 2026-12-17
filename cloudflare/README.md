@@ -1,45 +1,58 @@
-# TransferLink — Cloudflare relay (fase inicial)
+# TransferLink — sinalização WebRTC sem R2 (fase de desenvolvimento)
 
-Este serviço é o intermediário para aparelhos em redes diferentes. O celular antigo acessará uma página web; não precisa instalar o TransferLink.
+O objetivo desta arquitetura é permitir que o Android antigo abra um link no navegador e envie arquivos para o Android receptor, que terá o aplicativo TransferLink instalado. O Worker coordena a conexão; os bytes dos arquivos devem trafegar pelo canal WebRTC entre os aparelhos, sem serem gravados no KV ou no R2.
 
-## Recursos previstos nesta primeira base
+## Infraestrutura nesta branch
 
-- Criação de sessão temporária com dois tokens separados (envio e recebimento).
-- Upload de arquivos já criptografados pelo cliente para um bucket R2 privado.
-- Consulta da lista de arquivos e download autenticado pelo aparelho receptor.
-- Expiração automática da sessão em duas horas.
-- Exclusão dos arquivos ao finalizar a sessão.
-- O Worker não recebe a chave de descriptografia; a criptografia ponta a ponta será implementada nos clientes.
+- Workers KV: namespace `TRANSFERLINK_SESSIONS`, binding `SESSIONS`.
+- Worker: cria sessões temporárias e troca descrições SDP e candidatos ICE.
+- Assets estáticos: página `public/send.html` para o navegador do aparelho antigo.
+- R2: removido desta configuração; não é necessário para a sinalização desta fase.
+- Expiração de sessão: duas horas.
 
-## Recursos Cloudflare necessários
+## Limitações importantes
 
-1. Criar um namespace Workers KV para sessões.
-2. Criar um bucket R2 privado chamado `transferlink-temporary`.
-3. Copiar o ID do namespace KV para `wrangler.toml`, substituindo `REPLACE_WITH_KV_NAMESPACE_ID`.
-4. Conferir o nome do bucket em `wrangler.toml`.
-5. Definir `PUBLIC_BASE_URL` com a URL real do Worker depois do primeiro deploy.
+Esta branch ainda NÃO está pronta para transferir dados reais. O aplicativo Android receptor ainda precisa ser integrado ao protocolo WebRTC para:
+1. Criar a sessão e mostrar o link/QR e o token do receptor.
+2. Criar o canal de dados confiável e negociar a oferta SDP.
+3. Trocar candidatos ICE com o Worker.
+4. Receber mensagens de metadados e blocos binários, reconstruir os arquivos e gravá-los por meio do seletor/SAF do Android.
+5. Validar tamanho e hash dos arquivos e permitir ao usuário confirmar a gravação.
 
-## Deploy pelo GitHub Actions
+A página web do remetente espera que o receptor crie um canal de dados WebRTC. O protocolo de mensagens esperado é:
+- JSON `{"type":"file-start","name":"…","size":123,"mime":"…"}`
+- blocos binários em sequência, de até 16 KiB;
+- JSON `{"type":"file-end","name":"…","size":123}`.
 
-No repositório GitHub, cadastrar em **Settings → Secrets and variables → Actions** os secrets:
+O WebRTC usa DTLS para proteger o canal de dados em trânsito. Isso não substitui validação de integridade do arquivo nem a proteção local dos dados no aparelho. O Worker armazena apenas sinalização e hashes dos tokens, nunca o conteúdo dos arquivos.
 
+## Redes diferentes e custo
+
+A configuração inicial usa STUN público para tentar conexão direta. STUN não retransmite arquivos. Algumas redes móveis, NATs ou firewalls podem impedir a conexão direta; nesses casos seria necessário um serviço TURN, que pode gerar custos ou exigir uma franquia externa. Portanto, a transferência entre redes diferentes ainda não está garantida em todas as operadoras e Wi-Fi.
+
+Não habilite cobrança do R2 para esta arquitetura. A meta desta fase é manter a sinalização dentro do KV e transferir os dados diretamente sempre que a rede permitir.
+
+## Deploy
+
+Secrets necessários no GitHub Actions:
 - `CLOUDFLARE_ACCOUNT_ID`
 - `CLOUDFLARE_API_TOKEN`
 
-O token deve ter somente as permissões necessárias para editar Workers e acessar os recursos vinculados. Nunca coloque o token no código, em commits ou nesta conversa.
+O Worker usa a URL de origem recebida na requisição para gerar o link de envio; não é necessário fixar antecipadamente `PUBLIC_BASE_URL`.
 
-Depois, executar o workflow **Deploy TransferLink Cloudflare Worker**. O deploy ainda depende do ID KV real e da criação do bucket.
+## Endpoints de sinalização
 
-## API inicial
+- `POST /api/sessions`: cria sessão; retorna `sessionId`, `receiverToken` e `senderUrl`.
+- `POST /api/sessions/{id}/offer`: oferta SDP enviada pelo receptor.
+- `POST /api/sessions/{id}/answer`: resposta SDP enviada pelo remetente.
+- `POST /api/sessions/{id}/candidate`: publica candidato ICE do papel autenticado.
+- `GET /api/sessions/{id}/signals`: consulta SDP e candidatos do outro aparelho.
+- `POST /api/sessions/{id}/close`: encerra a sessão.
 
-- `POST /api/sessions`: cria sessão; retorna ID, tokens e link temporário.
-- `POST /api/sessions/{id}/upload`: recebe um arquivo cifrado; requer token do remetente no Bearer.
-- `GET /api/sessions/{id}/status`: lista arquivos; requer token do receptor.
-- `GET /api/sessions/{id}/download/{fileId}`: entrega arquivo cifrado; requer token do receptor.
-- `POST /api/sessions/{id}/finish`: remove os arquivos e a sessão; requer token do receptor.
+## Segurança
 
-Limite inicial por arquivo: 100 MB; máximo de 100 arquivos por sessão. Esses limites serão revistos após testes reais.
-
-## Segurança e estado
-
-Esta é a base de infraestrutura, não uma transferência pronta para uso. Ainda faltam a tela web de seleção/criptografia no aparelho antigo, a integração do app Android para criar e receber sessões, validação de integridade, testes de expiração e deploy com recursos reais. Não usar com dados pessoais até essas etapas serem concluídas e testadas.
+- Tokens aleatórios separados para remetente e receptor; somente hashes são persistidos.
+- Links de envio são temporários e contêm o token do remetente.
+- A página web não envia o conteúdo do arquivo ao Worker.
+- O cofre privado Android permanece separado e não deve importar senhas bancárias, sessões ou dados internos de outros aplicativos.
+- Não usar com dados pessoais até que o receptor Android seja implementado e os testes ponta a ponta sejam concluídos.
