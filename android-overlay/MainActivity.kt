@@ -12,6 +12,9 @@ import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
@@ -143,16 +146,67 @@ class MainActivity : Activity() {
             root.addView(check)
             text(category.detail, 13f)
         }
-        button("Continuar com " + selectedCategories.size + " categorias") {
+        button("Gerar link para o celular antigo") {
             if (selectedCategories.isEmpty()) {
-                info("Selecione uma categoria", "Marque pelo menos uma categoria para preparar a migração.")
+                info("Selecione uma categoria", "Marque pelo menos uma categoria antes de gerar o link.")
             } else {
-                val names = categories.filter { selectedCategories.contains(it.id) }.joinToString("\n") { "• " + it.title }
-                info("Seleção registrada nesta tela",
-                    "Você selecionou:\n\n" + names + "\n\nA próxima etapa será conectar o celular antigo, obter a autorização e verificar quais dados podem ser transferidos. A transferência ainda não começa nesta versão.")
+                createPairingLink()
             }
         }
         button("Voltar") { showHome() }
+    }
+
+    private fun createPairingLink() {
+        val chosen = selectedCategories.toList()
+        info("Preparando conexão", "Vamos gerar um link temporário para abrir no aparelho antigo. O link expira em até duas horas.")
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL("https://transferlink-relay.thiagocoringa57.workers.dev/api/sessions").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15000
+                    readTimeout = 15000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+                val payload = JSONObject().put("selectedCategories", org.json.JSONArray(chosen)).toString()
+                connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val response = stream.bufferedReader().use { it.readText() }
+                if (code !in 200..299) throw IllegalStateException("Servidor respondeu HTTP $code.")
+                val data = JSONObject(response)
+                val senderUrl = data.getString("senderUrl")
+                val receiverToken = data.getString("receiverToken")
+                runOnUiThread {
+                    AlertDialog.Builder(this)
+                        .setTitle("Link temporário criado")
+                        .setMessage("Abra este link no aparelho antigo para iniciar o pareamento:\n\n$senderUrl\n\nO link é válido por até duas horas. Guarde-o e compartilhe apenas com seu aparelho antigo. A recepção WebRTC no aplicativo ainda está em desenvolvimento; esta etapa cria apenas o pareamento.")
+                        .setNegativeButton("Fechar", null)
+                        .setPositiveButton("Compartilhar link") { _, _ ->
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, senderUrl)
+                            }
+                            startActivity(Intent.createChooser(share, "Enviar link para o aparelho antigo"))
+                        }
+                        .setNeutralButton("Copiar link") { _, _ ->
+                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link TransferLink", senderUrl))
+                            info("Link copiado", "O link temporário foi copiado. Compartilhe somente com seu aparelho antigo.")
+                        }
+                        .show()
+                }
+                // Keep token in the response only; never log or persist it.
+                receiverToken.length
+            } catch (error: Exception) {
+                runOnUiThread {
+                    info("Não foi possível gerar o link", error.message ?: "Verifique a conexão com a internet e tente novamente.")
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
     }
 
     private fun text(value: String, size: Float) {
