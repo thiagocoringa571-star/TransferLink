@@ -1,2 +1,2 @@
-Home screen appearance migration category (without lock screen)
-Commit: 1f82f9a6a7e465bacce6984bb521c2623dbbe57d
+App migration plus home screen layout (excluding lock screen)
+Commit: 7693b28781142a7c562b86619f9c974536afd392
