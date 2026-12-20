@@ -223,6 +223,7 @@ class MainActivity : Activity() {
                             IncomingFileAssembler(contentResolver, tree) { _, fileName ->
                                 runOnUiThread { info("Arquivo recebido", "$fileName foi recebido e verificado.") }
                             },
+                            { status -> runOnUiThread { info("TransferLink", status) } },
                             { activeReceiver = null }
                         )
                         AlertDialog.Builder(this)
