@@ -31,11 +31,14 @@ jobs:
         run: |
           mkdir -p TransferLink/app/src/main/java/com/transferlink/app
           cp android-overlay/MainActivity.kt TransferLink/app/src/main/java/com/transferlink/app/MainActivity.kt
+          cp android-overlay/IncomingFileAssembler.kt TransferLink/app/src/main/java/com/transferlink/app/IncomingFileAssembler.kt
+          cp android-overlay/WebRtcReceiver.kt TransferLink/app/src/main/java/com/transferlink/app/WebRtcReceiver.kt
           cp android-overlay/AndroidManifest.xml TransferLink/app/src/main/AndroidManifest.xml
           cat >> TransferLink/app/build.gradle.kts <<'EOF'
 
           dependencies {
               implementation("androidx.biometric:biometric:1.1.0")
+              implementation("io.github.webrtc-sdk:android:125.6422.07")
           }
           EOF
 
