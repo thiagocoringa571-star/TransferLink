@@ -19,6 +19,9 @@ import java.net.URL
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private val selectedCategories = linkedSetOf<String>()
+    private var destinationTree: Uri? = null
+    private var activeReceiver: WebRtcReceiver? = null
+    private val folderRequestCode = 701
 
     private data class Category(val id: String, val title: String, val detail: String)
 
@@ -150,10 +153,36 @@ class MainActivity : Activity() {
             if (selectedCategories.isEmpty()) {
                 info("Selecione uma categoria", "Marque pelo menos uma categoria antes de gerar o link.")
             } else {
-                createPairingLink()
+                chooseDestinationFolder()
             }
         }
         button("Voltar") { showHome() }
+    }
+
+
+    private fun chooseDestinationFolder() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, folderRequestCode)
+        } catch (_: Exception) {
+            info("Pasta indisponível", "Não foi possível abrir a seleção de pasta neste aparelho.")
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != folderRequestCode) return
+        if (resultCode != RESULT_OK || data?.data == null) {
+            info("Transferência cancelada", "Escolha uma pasta de destino para receber os arquivos.")
+            return
+        }
+        val tree = data.data!!
+        val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        try { contentResolver.takePersistableUriPermission(tree, flags) } catch (_: Exception) {}
+        destinationTree = tree
+        createPairingLink()
     }
 
     private fun createPairingLink() {
@@ -178,27 +207,46 @@ class MainActivity : Activity() {
                 val data = JSONObject(response)
                 val senderUrl = data.getString("senderUrl")
                 val receiverToken = data.getString("receiverToken")
+                val sessionId = data.getString("sessionId")
                 runOnUiThread {
-                    AlertDialog.Builder(this)
-                        .setTitle("Link temporário criado")
-                        .setMessage("Abra este link no aparelho antigo para iniciar o pareamento:\n\n$senderUrl\n\nO link é válido por até duas horas. Guarde-o e compartilhe apenas com seu aparelho antigo. A recepção WebRTC no aplicativo ainda está em desenvolvimento; esta etapa cria apenas o pareamento.")
-                        .setNegativeButton("Fechar", null)
-                        .setPositiveButton("Compartilhar link") { _, _ ->
-                            val share = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, senderUrl)
+                    val tree = destinationTree
+                    if (tree == null) {
+                        info("Pasta de destino ausente", "Escolha novamente a pasta de destino e gere outro link.")
+                        return@runOnUiThread
+                    }
+                    try {
+                        activeReceiver?.stop()
+                        activeReceiver = WebRtcReceiver(
+                            this,
+                            sessionId,
+                            receiverToken,
+                            IncomingFileAssembler(contentResolver, tree) { _, fileName ->
+                                runOnUiThread { info("Arquivo recebido", "$fileName foi recebido e verificado.") }
+                            },
+                            { activeReceiver = null }
+                        )
+                        AlertDialog.Builder(this)
+                            .setTitle("Receptor preparado")
+                            .setMessage("O celular novo está aguardando a conexão. Agora compartilhe este link com o celular antigo:\n\n$senderUrl\n\nO link expira em até duas horas. A recepção inicial suporta arquivos e pastas escolhidos pelo usuário. Outras categorias, como contatos e dados privados de aplicativos, ainda não estão implementadas.")
+                            .setNegativeButton("Fechar", null)
+                            .setPositiveButton("Compartilhar link") { _, _ ->
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, senderUrl)
+                                }
+                                startActivity(Intent.createChooser(share, "Enviar link para o aparelho antigo"))
                             }
-                            startActivity(Intent.createChooser(share, "Enviar link para o aparelho antigo"))
-                        }
-                        .setNeutralButton("Copiar link") { _, _ ->
-                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link TransferLink", senderUrl))
-                            info("Link copiado", "O link temporário foi copiado. Compartilhe somente com seu aparelho antigo.")
-                        }
-                        .show()
+                            .setNeutralButton("Copiar link") { _, _ ->
+                                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link TransferLink", senderUrl))
+                                info("Link copiado", "O link temporário foi copiado. Compartilhe somente com seu aparelho antigo.")
+                            }
+                            .show()
+                    } catch (error: Exception) {
+                        info("Não foi possível preparar o receptor", error.message ?: "Verifique o aplicativo e tente novamente.")
+                    }
                 }
-                // Keep token in the response only; never log or persist it.
-                receiverToken.length
+                // Token is used only in memory for this active session; it is not logged or persisted.
             } catch (error: Exception) {
                 runOnUiThread {
                     info("Não foi possível gerar o link", error.message ?: "Verifique a conexão com a internet e tente novamente.")
