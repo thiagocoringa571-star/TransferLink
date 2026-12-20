@@ -1,5 +1,6 @@
 package com.transferlink.app
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
@@ -14,6 +15,7 @@ import java.util.concurrent.Executors
  * The old phone's browser remains the sender; file writes are delegated to IncomingFileAssembler.
  */
 class WebRtcReceiver(
+    context: Context,
     private val sessionId: String,
     private val token: String,
     private val assembler: IncomingFileAssembler,
@@ -35,7 +37,7 @@ class WebRtcReceiver(
 
     init {
         PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions.builder(TransferLinkApp.context)
+            PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
                 .createInitializationOptions()
         )
         factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
