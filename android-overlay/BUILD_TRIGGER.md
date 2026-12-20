@@ -1,0 +1,1 @@
+Build trigger for the current WebRTC receiver integration. No runtime behavior.
