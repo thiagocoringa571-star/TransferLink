@@ -31,7 +31,8 @@ class WebRtcReceiver(
     private val factory: PeerConnectionFactory
     private val peer: PeerConnection
     private var channel: DataChannel? = null
-    private var remoteDescriptionSet = false
+    @Volatile private var remoteDescriptionSet = false
+    @Volatile private var remoteDescriptionPending = false
     private val seenCandidates = mutableSetOf<String>()
     @Volatile private var stopped = false
 
@@ -136,13 +137,21 @@ class WebRtcReceiver(
         try {
             val signals = get("/signals")
             val answer = signals.optJSONObject("answer")
-            if (answer != null && !remoteDescriptionSet) {
+            if (answer != null && !remoteDescriptionSet && !remoteDescriptionPending) {
+                remoteDescriptionPending = true
                 val type = SessionDescription.Type.fromCanonicalForm(answer.getString("type"))
                 peer.setRemoteDescription(object : SdpObserver {
-                    override fun onSetSuccess() { remoteDescriptionSet = true; postStatus("Resposta do celular antigo recebida. Finalizando conexão…") }
-                    override fun onSetFailure(error: String) { postStatus("Falha ao validar a resposta: $error") }
+                    override fun onSetSuccess() {
+                        remoteDescriptionSet = true
+                        remoteDescriptionPending = false
+                        postStatus("Resposta do celular antigo recebida. Finalizando conexão…")
+                    }
+                    override fun onSetFailure(error: String) {
+                        remoteDescriptionPending = false
+                        postStatus("Falha ao validar a resposta: $error")
+                    }
                     override fun onCreateSuccess(description: SessionDescription) {}
-                    override fun onCreateFailure(error: String) {}
+                    override fun onCreateFailure(error: String) { remoteDescriptionPending = false }
                 }, SessionDescription(type, answer.getString("sdp")))
             }
             val candidates = signals.optJSONArray("candidates")
