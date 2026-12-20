@@ -162,7 +162,7 @@ class MainActivity : Activity() {
         Thread {
             var connection: HttpURLConnection? = null
             try {
-                connection = (URL("https://transferlink-relay.thiagocoringa57.workers.dev/api/sessions").openConnection() as HttpURLConnection).apply {
+                connection = (URL("https://transferlink-relay.promocoesshoppbr.workers.dev/api/sessions").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 15000
                     readTimeout = 15000
