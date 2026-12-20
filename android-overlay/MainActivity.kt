@@ -21,6 +21,7 @@ class MainActivity : Activity() {
     private val selectedCategories = linkedSetOf<String>()
     private var destinationTree: Uri? = null
     private var activeReceiver: WebRtcReceiver? = null
+    private var receiverStatusView: TextView? = null
     private val folderRequestCode = 701
 
     private data class Category(val id: String, val title: String, val detail: String)
@@ -223,26 +224,13 @@ class MainActivity : Activity() {
                             IncomingFileAssembler(contentResolver, tree) { _, fileName ->
                                 runOnUiThread { info("Arquivo recebido", "$fileName foi recebido e verificado.") }
                             },
-                            { status -> runOnUiThread { info("TransferLink", status) } },
-                            { activeReceiver = null }
+                            { status -> runOnUiThread { updateReceiverStatus(status) } },
+                            {
+                                activeReceiver = null
+                                runOnUiThread { updateReceiverStatus("Receptor encerrado.") }
+                            }
                         )
-                        AlertDialog.Builder(this)
-                            .setTitle("Receptor preparado")
-                            .setMessage("O celular novo está aguardando a conexão. Agora compartilhe este link com o celular antigo:\n\n$senderUrl\n\nO link expira em até duas horas. A recepção inicial suporta arquivos e pastas escolhidos pelo usuário. Outras categorias, como contatos e dados privados de aplicativos, ainda não estão implementadas.")
-                            .setNegativeButton("Fechar", null)
-                            .setPositiveButton("Compartilhar link") { _, _ ->
-                                val share = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, senderUrl)
-                                }
-                                startActivity(Intent.createChooser(share, "Enviar link para o aparelho antigo"))
-                            }
-                            .setNeutralButton("Copiar link") { _, _ ->
-                                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link TransferLink", senderUrl))
-                                info("Link copiado", "O link temporário foi copiado. Compartilhe somente com seu aparelho antigo.")
-                            }
-                            .show()
+                        showReceiverScreen(senderUrl)
                     } catch (error: Exception) {
                         info("Não foi possível preparar o receptor", error.message ?: "Verifique o aplicativo e tente novamente.")
                     }
@@ -256,6 +244,49 @@ class MainActivity : Activity() {
                 connection?.disconnect()
             }
         }.start()
+    }
+
+    private fun showReceiverScreen(senderUrl: String) {
+        baseScreen()
+        text("TransferLink — receptor", 26f)
+        text("No celular antigo, abra o link abaixo e escolha os arquivos que deseja enviar. Mantenha os dois aparelhos conectados à internet.", 15f)
+        receiverStatusView = TextView(this).apply {
+            text = "Preparando conexão segura…"
+            textSize = 16f
+            setPadding(0, 20, 0, 24)
+        }
+        root.addView(receiverStatusView)
+        text("Link temporário (válido por até duas horas):", 14f)
+        text(senderUrl, 13f)
+        button("Compartilhar link com o celular antigo") {
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, senderUrl)
+            }
+            startActivity(Intent.createChooser(share, "Enviar link para o aparelho antigo"))
+        }
+        button("Copiar link") {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link TransferLink", senderUrl))
+            updateReceiverStatus("Link copiado. Envie-o ao celular antigo.")
+        }
+        button("Encerrar sessão") {
+            activeReceiver?.stop()
+            activeReceiver = null
+            updateReceiverStatus("Sessão encerrada.")
+        }
+        text("A versão atual recebe arquivos escolhidos manualmente no navegador do celular antigo. Contatos, SMS, dados privados de aplicativos e configurações ainda não são transferidos por este fluxo.", 13f)
+    }
+
+    private fun updateReceiverStatus(message: String) {
+        receiverStatusView?.text = message
+    }
+
+    override fun onDestroy() {
+        activeReceiver?.stop()
+        activeReceiver = null
+        receiverStatusView = null
+        super.onDestroy()
     }
 
     private fun text(value: String, size: Float) {
