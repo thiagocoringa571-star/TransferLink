@@ -35,6 +35,7 @@ class WebRtcReceiver(
     @Volatile private var remoteDescriptionPending = false
     private val seenCandidates = mutableSetOf<String>()
     @Volatile private var stopped = false
+    @Volatile private var currentFileName: String? = null
 
     init {
         PeerConnectionFactory.initialize(
@@ -95,8 +96,23 @@ class WebRtcReceiver(
                         assembler.acceptBinary(bytes)
                     } else {
                         val message = String(bytes, Charsets.UTF_8)
+                        val control = JSONObject(message)
+                        if (control.optString("type") == "file-start") {
+                            currentFileName = control.optString("name")
+                        }
                         val saved = assembler.acceptText(message)
-                        if (saved != null) postStatus("Arquivo recebido e verificado.")
+                        if (saved != null) {
+                            val completedName = currentFileName ?: control.optString("name")
+                            val acknowledgement = JSONObject()
+                                .put("type", "file-received")
+                                .put("name", completedName)
+                            dataChannel.send(DataChannel.Buffer(
+                                ByteBuffer.wrap(acknowledgement.toString().toByteArray(Charsets.UTF_8)),
+                                false
+                            ))
+                            currentFileName = null
+                            postStatus("Arquivo recebido, gravado e verificado.")
+                        }
                     }
                 } catch (error: Exception) {
                     postStatus(error.message ?: "Falha ao receber arquivo. A transferência foi interrompida.")
