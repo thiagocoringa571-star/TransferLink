@@ -94,7 +94,9 @@ class IncomingFileAssembler(
             "application/octet-stream"
         }
 
-        val uri = DocumentsContract.createDocument(resolver, destinationTree, mime, safeName)
+        val treeId = DocumentsContract.getTreeDocumentId(destinationTree)
+        val rootDocument = DocumentsContract.buildDocumentUriUsingTree(destinationTree, treeId)
+        val uri = DocumentsContract.createDocument(resolver, rootDocument, mime, safeName)
             ?: throw IllegalStateException("Não foi possível criar o arquivo na pasta escolhida.")
 
         try {
