@@ -37,6 +37,7 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}
   let channel;
   let remoteDescriptionSet = false;
   let running = false;
+  let pendingAck = null;
 
   function status(message) { statusEl.textContent = message; }
   function authHeaders(jsonBody = false) {
@@ -91,10 +92,35 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}
       status("A conexão foi encerrada.");
     };
     channel.onerror = () => status("Ocorreu um erro no canal de transferência.");
+    channel.onmessage = event => {
+      if (typeof event.data !== "string") return;
+      let message;
+      try { message = JSON.parse(event.data); } catch (_) { return; }
+      if (message.type === "file-received" && pendingAck && message.name === pendingAck.name) {
+        pendingAck.resolve(message);
+        pendingAck = null;
+      } else if (message.type === "file-error" && pendingAck && message.name === pendingAck.name) {
+        pendingAck.reject(new Error(message.message || "O receptor não confirmou o arquivo."));
+        pendingAck = null;
+      }
+    };
   }
   function waitForBuffer() {
     if (channel.bufferedAmount <= 1024 * 1024) return Promise.resolve();
     return new Promise(resolve => channel.addEventListener("bufferedamountlow", resolve, { once: true }));
+  }
+  function waitForFileAck(name) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (pendingAck && pendingAck.name === name) pendingAck = null;
+        reject(new Error("O celular novo não confirmou a gravação de " + name + "."));
+      }, 60000);
+      pendingAck = {
+        name,
+        resolve: value => { clearTimeout(timer); resolve(value); },
+        reject: error => { clearTimeout(timer); reject(error); }
+      };
+    });
   }
   async function sendFiles() {
     if (!channel || channel.readyState !== "open" || running) return;
@@ -116,6 +142,7 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}
           status("Enviando " + file.name + " — " + Math.floor((sent / Math.max(file.size, 1)) * 100) + "%");
         }
         channel.send(JSON.stringify({ type: "file-end", name: file.name, size: file.size }));
+        await waitForFileAck(file.name);
       }
       status("Arquivos enviados ao receptor. Aguarde a confirmação no aplicativo.");
     } catch (error) {
