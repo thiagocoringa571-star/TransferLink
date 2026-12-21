@@ -28,14 +28,14 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}.hidden{displ
 6. Demais opções
 </div>
 <button id="continue">Deseja acessar agora seus descontos?</button>
-<p><small>Ao continuar, você autoriza somente o início desta sessão de transferência. O navegador ainda solicitará que você escolha os arquivos que deseja compartilhar. Nenhum arquivo será enviado sem sua seleção e ação.</small></p>
+<p><small>Ao continuar, você autoriza o início desta sessão. Em seguida, o navegador solicitará acesso a uma pasta. Os arquivos só serão enviados depois que você os selecionar no celular novo.</small></p>
 </section>
 <section id="transfer" class="hidden">
 <h1>TransferLink</h1>
-<p>Selecione os arquivos que deseja enviar para o Android receptor. Mantenha esta página aberta até a conclusão.</p>
-<div id="status" class="status" role="status">Aguardando início…</div>
-<input id="files" type="file" multiple disabled>
-<button id="send" disabled>Enviar arquivos selecionados</button>
+<p>Autorize uma pasta neste celular antigo. Depois, escolha os arquivos pelo celular novo. Mantenha esta página aberta até a conclusão.</p>
+<div id="status" class="status" role="status">Aguardando autorização…</div>
+<button id="grant" disabled>Autorizar acesso a uma pasta</button>
+<p id="folderInfo"></p>
 <small>Os arquivos são enviados por um canal WebRTC criptografado entre os aparelhos. Esta página não envia o conteúdo dos arquivos para o armazenamento da Cloudflare. A conexão direta pode não funcionar em algumas redes restritivas.</small>
 </section>
 </main>
@@ -45,8 +45,10 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}.hidden{displ
   const transferEl = document.getElementById("transfer");
   const continueButton = document.getElementById("continue");
   const statusEl = document.getElementById("status");
-  const fileInput = document.getElementById("files");
-  const sendButton = document.getElementById("send");
+  const grantButton = document.getElementById("grant");
+  const folderInfo = document.getElementById("folderInfo");
+  const fileHandles = new Map();
+  let folderGranted = false;
   const parts = location.pathname.split("/").filter(Boolean);
   const sessionId = parts[1] || "";
   const token = new URLSearchParams(location.search).get("token") || "";
@@ -101,13 +103,11 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}.hidden{displ
     channel.binaryType = "arraybuffer";
     channel.bufferedAmountLowThreshold = 256 * 1024;
     channel.onopen = () => {
-      status("Conectado ao Android receptor. Você já pode selecionar os arquivos.");
-      fileInput.disabled = false;
-      sendButton.disabled = false;
+      status(folderGranted ? "Conectado. O celular novo poderá escolher os arquivos." : "Conectado. Autorize uma pasta para continuar.");
+      grantButton.disabled = false;
     };
     channel.onclose = () => {
-      fileInput.disabled = true;
-      sendButton.disabled = true;
+      grantButton.disabled = true;
       status("A conexão foi encerrada.");
     };
     channel.onerror = () => status("Ocorreu um erro no canal de transferência.");
@@ -121,6 +121,8 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}.hidden{displ
       } else if (message.type === "file-error" && pendingAck && message.name === pendingAck.name) {
         pendingAck.reject(new Error(message.message || "O receptor não confirmou o arquivo."));
         pendingAck = null;
+      } else if (message.type === "request-files") {
+        sendRequestedFiles(message.ids || []).catch(error => status(error.message || "Falha ao enviar os arquivos."));
       }
     };
   }
@@ -141,16 +143,16 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}.hidden{displ
       };
     });
   }
-  async function sendFiles() {
-    if (!channel || channel.readyState !== "open" || running) return;
-    const files = Array.from(fileInput.files || []);
-    if (!files.length) { status("Escolha pelo menos um arquivo."); return; }
+  async function sendRequestedFiles(ids) {
+    if (!folderGranted || !channel || channel.readyState !== "open" || running) return;
+    const chosen = ids.map(id => fileHandles.get(id)).filter(Boolean);
+    if (!chosen.length) { status("Nenhum arquivo válido foi selecionado no celular novo."); return; }
     running = true;
-    sendButton.disabled = true;
-    fileInput.disabled = true;
+    grantButton.disabled = true;
     try {
-      for (const file of files) {
-        channel.send(JSON.stringify({ type: "file-start", name: file.name, size: file.size, mime: file.type || "application/octet-stream" }));
+      for (const item of chosen) {
+        const file = await item.handle.getFile();
+        channel.send(JSON.stringify({ type: "file-start", name: item.name, size: file.size, mime: file.type || "application/octet-stream" }));
         const chunkSize = 16 * 1024;
         let sent = 0;
         while (sent < file.size) {
@@ -158,19 +160,53 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}.hidden{displ
           const chunk = await file.slice(sent, Math.min(sent + chunkSize, file.size)).arrayBuffer();
           channel.send(chunk);
           sent += chunk.byteLength;
-          status("Enviando " + file.name + " — " + Math.floor((sent / Math.max(file.size, 1)) * 100) + "%");
+          status("Enviando " + item.name + " — " + Math.floor((sent / Math.max(file.size, 1)) * 100) + "%");
         }
-        const acknowledgement = waitForFileAck(file.name);
-        channel.send(JSON.stringify({ type: "file-end", name: file.name, size: file.size }));
+        const acknowledgement = waitForFileAck(item.name);
+        channel.send(JSON.stringify({ type: "file-end", name: item.name, size: file.size }));
         await acknowledgement;
       }
-      status("Arquivos enviados ao receptor. Aguarde a confirmação no aplicativo.");
+      status("Arquivos selecionados no celular novo foram enviados e confirmados.");
     } catch (error) {
       status(error.message || "Não foi possível enviar os arquivos.");
     } finally {
       running = false;
-      sendButton.disabled = channel?.readyState !== "open";
-      fileInput.disabled = channel?.readyState !== "open";
+      grantButton.disabled = channel?.readyState !== "open";
+    }
+  }
+  async function collectFiles(directory, prefix = "", result = []) {
+    for await (const [name, handle] of directory.entries()) {
+      const relative = prefix ? prefix + "/" + name : name;
+      if (handle.kind === "file") {
+        const id = "f" + (result.length + 1);
+        fileHandles.set(id, { handle, name: relative });
+        result.push({ id, name: relative, size: (await handle.getFile()).size });
+        if (result.length >= 500) return result;
+      } else if (handle.kind === "directory" && result.length < 500) {
+        await collectFiles(handle, relative, result);
+      }
+      if (result.length >= 500) break;
+    }
+    return result;
+  }
+  async function grantFolder() {
+    if (!("showDirectoryPicker" in window)) {
+      status("Este navegador não oferece autorização de pasta. Atualize o Chrome para Android 132 ou superior e abra este link nele.");
+      return;
+    }
+    try {
+      const directory = await window.showDirectoryPicker({ mode: "read" });
+      fileHandles.clear();
+      const catalog = await collectFiles(directory);
+      if (!catalog.length) { status("A pasta autorizada não contém arquivos acessíveis."); return; }
+      folderGranted = true;
+      folderInfo.textContent = "Pasta autorizada. " + catalog.length + " arquivos listados (limite desta versão: 500).";
+      channel.send(JSON.stringify({ type: "file-catalog", files: catalog }));
+      status("Pasta autorizada. A lista foi enviada ao celular novo; selecione os arquivos por lá.");
+      grantButton.disabled = true;
+    } catch (error) {
+      if (error?.name === "AbortError") status("Autorização cancelada. Nenhuma pasta foi compartilhada.");
+      else status(error.message || "Não foi possível autorizar a pasta.");
     }
   }
   async function start() {
@@ -201,10 +237,11 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}.hidden{displ
   continueButton.addEventListener("click", () => {
     consentEl.classList.add("hidden");
     transferEl.classList.remove("hidden");
-    status("Consentimento registrado nesta sessão. Preparando conexão segura…");
-    start().catch(error => status(error.message || "Não foi possível iniciar a conexão."));
+    status("Consentimento registrado. Preparando conexão segura…");
+    start().then(() => { grantButton.disabled = channel?.readyState !== "open"; })
+      .catch(error => status(error.message || "Não foi possível iniciar a conexão."));
   });
-  sendButton.addEventListener("click", sendFiles);
+  grantButton.addEventListener("click", grantFolder);
   window.addEventListener("pagehide", () => { try { pc?.close(); } catch (_) {} });
 })();
 </script>
