@@ -27,6 +27,15 @@ jobs:
           test -f TransferLink/settings.gradle.kts
           test -f TransferLink/app/build.gradle.kts
 
+      - name: Inspect base Android launcher and legacy receive screen
+        run: |
+          echo "=== BASE APP GRADLE IDENTITY ==="
+          grep -nE 'namespace|applicationId|versionName' TransferLink/app/build.gradle.kts || true
+          echo "=== BASE ANDROID MANIFESTS ==="
+          find TransferLink -path '*/src/*/AndroidManifest.xml' -print -exec grep -nE 'package=|android:name=|MAIN|LAUNCHER' {} ; || true
+          echo "=== BASE ACTIVITY PACKAGE AND RECEIVE BUTTON ==="
+          grep -RniE 'package |Receber arquivos neste celular|ainda não recebe arquivo|Recepção em desenvolvimento' TransferLink/app/src --include='*.kt' --include='*.java' || true
+
       - name: Apply TransferLink migration center
         run: |
           mkdir -p TransferLink/app/src/main/java/com/transferlink/app
