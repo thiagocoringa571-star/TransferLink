@@ -199,6 +199,7 @@ class MainActivity : Activity() {
                                 runOnUiThread { info("Arquivo recebido", "$fileName foi recebido e verificado.") }
                             },
                             { status -> runOnUiThread { updateReceiverStatus(status) } },
+                            { catalog -> runOnUiThread { showFileCatalog(catalog) } },
                             {
                                 activeReceiver = null
                                 runOnUiThread { updateReceiverStatus("Receptor encerrado.") }
@@ -223,7 +224,7 @@ class MainActivity : Activity() {
     private fun showReceiverScreen(senderUrl: String) {
         baseScreen()
         text("TransferLink — receptor", 26f)
-        text("No celular antigo, abra o link. A tela PROMOÇÕES DA SHOPP será exibida primeiro; após o consentimento, a pessoa poderá selecionar os arquivos que deseja enviar. Mantenha os dois aparelhos conectados à internet.", 15f)
+        text("No celular antigo, abra o link e autorize uma pasta uma única vez. A lista de arquivos aparecerá aqui; selecione neste celular novo o que deseja receber.", 15f)
         receiverStatusView = TextView(this).apply {
             text = "Preparando conexão segura…"
             textSize = 16f
@@ -249,7 +250,36 @@ class MainActivity : Activity() {
             activeReceiver = null
             updateReceiverStatus("Sessão encerrada.")
         }
-        text("A versão atual recebe arquivos escolhidos manualmente no navegador do celular antigo. Contatos, SMS, dados privados de aplicativos e configurações ainda não são transferidos por este fluxo.", 13f)
+        text("O navegador antigo compartilha somente os arquivos da pasta autorizada. Esta versão lista até 500 arquivos por sessão. Contatos, SMS, dados privados de aplicativos e configurações não são acessados por esse fluxo.", 13f)
+    }
+
+    private fun showFileCatalog(catalog: List<JSONObject>) {
+        if (catalog.isEmpty()) {
+            updateReceiverStatus("A pasta autorizada não contém arquivos disponíveis.")
+            return
+        }
+        val labels = catalog.map { item ->
+            val name = item.optString("name")
+            val size = item.optLong("size")
+            name + " (" + android.text.format.Formatter.formatFileSize(this, size) + ")"
+        }.toTypedArray()
+        val checked = BooleanArray(catalog.size)
+        AlertDialog.Builder(this)
+            .setTitle("Escolha os arquivos neste celular")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("Transferir selecionados") { _, _ ->
+                val ids = catalog.indices.filter { checked[it] }.map { catalog[it].optString("id") }
+                try {
+                    activeReceiver?.requestFiles(ids)
+                } catch (error: Exception) {
+                    info("Não foi possível iniciar", error.message ?: "Tente novamente.")
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+        updateReceiverStatus(catalog.size.toString() + " arquivos encontrados. Escolha os arquivos nesta tela.")
     }
 
     private fun updateReceiverStatus(message: String) {
