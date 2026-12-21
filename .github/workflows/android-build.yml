@@ -32,7 +32,8 @@ jobs:
           echo "=== BASE APP GRADLE IDENTITY ==="
           grep -nE 'namespace|applicationId|versionName' TransferLink/app/build.gradle.kts || true
           echo "=== BASE ANDROID MANIFESTS ==="
-          find TransferLink -path '*/src/*/AndroidManifest.xml' -print -exec grep -nE 'package=|android:name=|MAIN|LAUNCHER' {} ; || true
+          echo '=== BASE MANIFEST ==='
+          grep -nE 'package=|android:name=|MAIN|LAUNCHER' TransferLink/app/src/main/AndroidManifest.xml || true
           echo "=== BASE ACTIVITY PACKAGE AND RECEIVE BUTTON ==="
           grep -RniE 'package |Receber arquivos neste celular|ainda não recebe arquivo|Recepção em desenvolvimento' TransferLink/app/src --include='*.kt' --include='*.java' || true
 
