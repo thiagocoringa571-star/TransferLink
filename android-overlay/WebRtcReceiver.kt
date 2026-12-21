@@ -20,6 +20,7 @@ class WebRtcReceiver(
     private val token: String,
     private val assembler: IncomingFileAssembler,
     private val onStatus: (String) -> Unit,
+    private val onCatalog: (List<JSONObject>) -> Unit,
     private val onClosed: () -> Unit
 ) {
     companion object {
@@ -97,6 +98,12 @@ class WebRtcReceiver(
                     } else {
                         val message = String(bytes, Charsets.UTF_8)
                         val control = JSONObject(message)
+                        if (control.optString("type") == "file-catalog") {
+                            val array = control.optJSONArray("files") ?: return
+                            val items = (0 until array.length()).map { array.getJSONObject(it) }
+                            handler.post { if (!stopped) onCatalog(items) }
+                            return
+                        }
                         if (control.optString("type") == "file-start") {
                             currentFileName = control.optString("name")
                         }
@@ -120,6 +127,20 @@ class WebRtcReceiver(
                 }
             }
         })
+    }
+
+    fun requestFiles(ids: List<String>) {
+        val active = channel ?: throw IllegalStateException("Canal de transferência indisponível.")
+        check(active.state() == DataChannel.State.OPEN) { "Celulares ainda não estão conectados." }
+        require(ids.isNotEmpty()) { "Selecione pelo menos um arquivo." }
+        val payload = JSONObject()
+            .put("type", "request-files")
+            .put("ids", org.json.JSONArray(ids))
+        check(active.send(DataChannel.Buffer(
+            ByteBuffer.wrap(payload.toString().toByteArray(Charsets.UTF_8)),
+            false
+        ))) { "Não foi possível solicitar os arquivos ao celular antigo." }
+        postStatus("Solicitando os arquivos selecionados no celular novo…")
     }
 
     private fun startOffer() {
