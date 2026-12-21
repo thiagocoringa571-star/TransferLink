@@ -77,7 +77,7 @@ class MainActivity : Activity() {
                 "O botão de acesso avançado não desativa as proteções do Android. Ele ajuda a abrir as configurações oficiais e conceder permissões autorizadas. " +
                 "Dados privados, senhas e sessões de outros aplicativos não podem ser copiados à força. O servidor de sinalização não deve armazenar o conteúdo transferido.")
         }
-        text("Estado: seleção de categorias disponível; conexão, transferência e restauração ainda não integradas.", 14f)
+        text("Estado: seleção de arquivos e recebimento por WebRTC implementados no código; transferência real entre aparelhos ainda precisa de teste. As demais categorias de migração ainda não estão integradas.", 14f)
     }
 
     private fun showAdvancedAccess() {
@@ -250,7 +250,7 @@ class MainActivity : Activity() {
             activeReceiver = null
             updateReceiverStatus("Sessão encerrada.")
         }
-        text("O navegador antigo compartilha somente os arquivos da pasta autorizada. Esta versão lista até 500 arquivos por sessão. Contatos, SMS, dados privados de aplicativos e configurações não são acessados por esse fluxo.", 13f)
+        text("O navegador antigo compartilha somente os arquivos da pasta autorizada. Esta versão lista até 100 arquivos por sessão. Contatos, SMS, dados privados de aplicativos e configurações não são acessados por esse fluxo.", 13f)
     }
 
     private fun showFileCatalog(catalog: List<JSONObject>) {
