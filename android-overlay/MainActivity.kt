@@ -297,6 +297,7 @@ class MainActivity : Activity() {
         root.addView(TextView(this).apply {
             text = value
             textSize = size
+            setTextColor(android.graphics.Color.rgb(230, 105, 20))
             setPadding(0, 0, 0, 18)
         })
     }
@@ -304,6 +305,10 @@ class MainActivity : Activity() {
     private fun button(label: String, action: () -> Unit) {
         root.addView(Button(this).apply {
             text = label
+            setTextColor(android.graphics.Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(
+                android.graphics.Color.rgb(242, 126, 28)
+            )
             setOnClickListener { action() }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
