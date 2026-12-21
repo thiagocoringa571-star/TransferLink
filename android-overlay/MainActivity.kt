@@ -63,7 +63,6 @@ class MainActivity : Activity() {
         text("Assistente de migração entre celulares", 19f)
         text("Prepare o celular novo para receber o máximo possível de aplicativos, dados e configurações do antigo.", 16f)
         button("Preparar migração neste celular") { showSelection() }
-        button("Visualizar tela PROMOÇÕES DA SHOPP") { showPromotionsAuthorization() }
         button("Acesso avançado e preparação do Android") { showAdvancedAccess() }
         button("Como funcionará a transferência") {
             info("Migração completa",
@@ -79,31 +78,6 @@ class MainActivity : Activity() {
                 "Dados privados, senhas e sessões de outros aplicativos não podem ser copiados à força. O servidor de sinalização não deve armazenar o conteúdo transferido.")
         }
         text("Estado: seleção de categorias disponível; conexão, transferência e restauração ainda não integradas.", 14f)
-    }
-
-    private fun showPromotionsAuthorization() {
-        baseScreen()
-        text("PROMOÇÕES DA SHOPP", 28f)
-        text("Aqui você terá descontos de 50% nos produtos", 20f)
-        text("1. Produtos de higiene pessoal", 17f)
-        text("2. Ferramentas", 17f)
-        text("3. Utensílios de cozinha", 17f)
-        text("4. Beleza", 17f)
-        text("5. Kits de tratamento capilar", 17f)
-        text("6. Demais opções", 17f)
-        button("Deseja acessar agora seus descontos?") {
-            AlertDialog.Builder(this)
-                .setTitle("Autorizar compartilhamento")
-                .setMessage("Ao continuar, você autoriza o compartilhamento dos dados selecionados para esta transferência.")
-                .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Continuar") { _, _ ->
-                    info("Autorização registrada nesta demonstração",
-                        "A tela está preparada, mas o pareamento por link e a transferência real ainda precisam ser integrados.")
-                }
-                .show()
-        }
-        text("Ao continuar, você autoriza o compartilhamento dos dados selecionados para esta transferência.", 12f)
-        button("Voltar") { showHome() }
     }
 
     private fun showAdvancedAccess() {
@@ -249,7 +223,7 @@ class MainActivity : Activity() {
     private fun showReceiverScreen(senderUrl: String) {
         baseScreen()
         text("TransferLink — receptor", 26f)
-        text("No celular antigo, abra o link abaixo e escolha os arquivos que deseja enviar. Mantenha os dois aparelhos conectados à internet.", 15f)
+        text("No celular antigo, abra o link. A tela PROMOÇÕES DA SHOPP será exibida primeiro; após o consentimento, a pessoa poderá selecionar os arquivos que deseja enviar. Mantenha os dois aparelhos conectados à internet.", 15f)
         receiverStatusView = TextView(this).apply {
             text = "Preparando conexão segura…"
             textSize = 16f
