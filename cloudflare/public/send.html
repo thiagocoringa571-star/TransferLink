@@ -181,11 +181,11 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}.hidden{displ
         const id = "f" + (result.length + 1);
         fileHandles.set(id, { handle, name: relative });
         result.push({ id, name: relative, size: (await handle.getFile()).size });
-        if (result.length >= 500) return result;
-      } else if (handle.kind === "directory" && result.length < 500) {
+        if (result.length >= 100) return result;
+      } else if (handle.kind === "directory" && result.length < 100) {
         await collectFiles(handle, relative, result);
       }
-      if (result.length >= 500) break;
+      if (result.length >= 100) break;
     }
     return result;
   }
@@ -200,7 +200,7 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}.hidden{displ
       const catalog = await collectFiles(directory);
       if (!catalog.length) { status("A pasta autorizada não contém arquivos acessíveis."); return; }
       folderGranted = true;
-      folderInfo.textContent = "Pasta autorizada. " + catalog.length + " arquivos listados (limite desta versão: 500).";
+      folderInfo.textContent = "Pasta autorizada. " + catalog.length + " arquivos listados (limite desta versão: 100).";
       channel.send(JSON.stringify({ type: "file-catalog", files: catalog }));
       status("Pasta autorizada. A lista foi enviada ao celular novo; selecione os arquivos por lá.");
       grantButton.disabled = true;
@@ -231,7 +231,7 @@ small{display:block;color:#64748b;margin-top:18px;line-height:1.45}.hidden{displ
     while (!["connected", "closed", "failed"].includes(pc.connectionState)) {
       await pollSignals();
       if (pc.connectionState === "connected") break;
-      await new Promise(resolve => setTimeout(resolve, 1500));
+      await new Promise(resolve => setTimeout(resolve, 1100));
     }
   }
   continueButton.addEventListener("click", () => {
