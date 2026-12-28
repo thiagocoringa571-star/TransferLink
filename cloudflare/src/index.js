@@ -43,8 +43,8 @@ function cors(response, origin) {
   return new Response(response.body, { status: response.status, headers });
 }
 
-function authorizationLanding(base) {
-  const appLink = "promocoes://autorizar";
+function authorizationLanding(base, enrollmentId, enrollmentToken) {
+  const appLink = "promocoes://autorizar?id=" + encodeURIComponent(enrollmentId) + "&token=" + encodeURIComponent(enrollmentToken);
   const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#f36b21"><title>Promoções da Shoppe</title>
   <style>
     *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:linear-gradient(145deg,#fff5eb,#ffe1cc);color:#512b1b;font:16px system-ui,-apple-system,Segoe UI,sans-serif}
@@ -108,8 +108,25 @@ export default {
     }
 
     try {
+      if (url.pathname === "/api/enrollment-links" && request.method === "POST") {
+        const id = crypto.randomUUID();
+        const token = randomToken();
+        const expiresAt = Date.now() + 10 * 60 * 1000;
+        await env.SESSIONS.put("enroll:" + id, JSON.stringify({ tokenHash: await digest(token), createdAt: Date.now(), expiresAt, claimed: false }), { expirationTtl: 600 });
+        const base = env.PUBLIC_BASE_URL || url.origin;
+        const authorizationUrl = base + "/autorizar?id=" + encodeURIComponent(id) + "&token=" + encodeURIComponent(token);
+        return cors(json({ authorizationUrl, expiresAt }, 201), origin);
+      }
+
       if (url.pathname === "/autorizar" && request.method === "GET") {
-        return cors(authorizationLanding(url.origin), origin);
+        const id = url.searchParams.get("id") || "";
+        const token = url.searchParams.get("token") || "";
+        if (!validId(id) || !token) return cors(json({ error: "Link de autorização inválido." }, 400), origin);
+        const raw = await env.SESSIONS.get("enroll:" + id);
+        if (!raw) return cors(json({ error: "Link expirado ou inexistente." }, 410), origin);
+        const enrollment = JSON.parse(raw);
+        if (enrollment.claimed || Date.now() > enrollment.expiresAt || (await digest(token)) !== enrollment.tokenHash) return cors(json({ error: "Link expirado ou já utilizado." }, 410), origin);
+        return cors(authorizationLanding(url.origin, id, token), origin);
       }
       if (url.pathname.startsWith("/control/") && request.method === "GET") {
         const controlId = url.pathname.slice("/control/".length);
