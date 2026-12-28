@@ -4,7 +4,7 @@ compatibility_date = "2026-12-16"
 workers_dev = true
 
 [vars]
-PUBLIC_BASE_URL = "https://transferlink-relay.workers.dev"
+PUBLIC_BASE_URL = "https://transferlink-relay.promocoesshoppbr.workers.dev"
 
 [[kv_namespaces]]
 binding = "SESSIONS"
