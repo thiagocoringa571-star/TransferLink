@@ -15,6 +15,15 @@ import android.widget.TextView
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.UUID
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import org.json.JSONObject
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -26,6 +35,9 @@ class MainActivity : AppCompatActivity() {
     // Credenciais temporárias recebidas pelo deep link; ainda não representam pareamento concluído.
     private var pendingEnrollmentId: String? = null
     private var pendingEnrollmentToken: String? = null
+    private var claimingEnrollment = false
+    private val securePrefs by lazy { getSharedPreferences("promocoes_secure_state", MODE_PRIVATE) }
+    private val keyAlias = "promocoes_enrollment_key"
     private val network = Executors.newSingleThreadExecutor()
     private val workerBase = "https://transferlink-relay.promocoesshoppbr.workers.dev"
 
@@ -280,6 +292,99 @@ class MainActivity : AppCompatActivity() {
         setScrollable(root)
     }
 
+
+    private fun getOrCreateInstallationId(): String {
+        val existing = securePrefs.getString("installation_id", null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = UUID.randomUUID().toString()
+        securePrefs.edit().putString("installation_id", created).apply()
+        return created
+    }
+
+    private fun storeDeviceToken(token: String) {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val secretKey: SecretKey = if (keyStore.containsAlias(keyAlias)) {
+            (keyStore.getKey(keyAlias, null) as SecretKey)
+        } else {
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            generator.init(
+                KeyGenParameterSpec.Builder(
+                    keyAlias,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setRandomizedEncryptionRequired(true)
+                    .build()
+            )
+            generator.generateKey()
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        securePrefs.edit()
+            .putString("device_token", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .putString("device_token_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .apply()
+    }
+
+    private fun claimEnrollment(target: TextView) {
+        if (claimingEnrollment) return
+        val enrollmentId = pendingEnrollmentId ?: return
+        val enrollmentToken = pendingEnrollmentToken ?: return
+        claimingEnrollment = true
+        target.text = "Concluindo o vínculo seguro com o servidor…"
+        network.execute {
+            var message = "Não foi possível concluir o vínculo. Verifique a conexão e tente novamente."
+            var paired = false
+            try {
+                val payload = JSONObject()
+                    .put("id", enrollmentId)
+                    .put("token", enrollmentToken)
+                    .put("installationId", getOrCreateInstallationId())
+                val connection = (URL("$workerBase/api/enrollment-links/claim").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15000
+                    readTimeout = 15000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+                if (code !in 200..299) throw IllegalStateException("Servidor respondeu HTTP $code")
+                val response = JSONObject(body)
+                val deviceToken = response.optString("deviceToken")
+                if (response.optBoolean("paired") && deviceToken.length >= 32) {
+                    storeDeviceToken(deviceToken)
+                    pendingEnrollmentId = null
+                    pendingEnrollmentToken = null
+                    paired = true
+                    message = "Vínculo inicial concluído. A credencial deste aparelho foi protegida pelo Android."
+                } else {
+                    throw IllegalStateException("Resposta de vínculo inválida.")
+                }
+            } catch (_: Exception) {
+                message = "Não foi possível concluir o vínculo. O link pode ter expirado, já ter sido usado ou o servidor ainda não estar atualizado."
+            }
+            runOnUiThread {
+                claimingEnrollment = false
+                if (!isFinishing && !isDestroyed) {
+                    target.text = message
+                    if (!paired) {
+                        val retry = Button(this).apply {
+                            text = "TENTAR VINCULAR NOVAMENTE"
+                            setOnClickListener { claimEnrollment(target) }
+                        }
+                        (target.parent as? LinearLayout)?.addView(retry)
+                    }
+                }
+            }
+        }
+    }
+
     private fun showAuthorizationComplete() {
         val root = baseScreen("Promoções da Shoppe", "AUTORIZAÇÕES CONFIGURADAS")
         root.addView(TextView(this).apply {
@@ -288,15 +393,19 @@ class MainActivity : AppCompatActivity() {
             setTextColor(0xFF202020.toInt())
             setPadding(0, 12, 0, 16)
         })
-        root.addView(TextView(this).apply {
-            text = if (pendingEnrollmentId != null && pendingEnrollmentToken != null) {
-                "O link de autorização foi validado e as permissões locais foram configuradas. O vínculo entre os celulares ainda não foi concluído: o servidor precisa realizar o resgate único do link e emitir a credencial do aparelho."
-            } else {
-                "As permissões locais foram configuradas, mas nenhum link de autorização está pendente. Gere e abra um link válido para iniciar o vínculo."
+        val enrollmentStatus = TextView(this).apply {
+            text = when {
+                securePrefs.contains("device_token") -> "Este aparelho já concluiu o resgate do link e possui uma credencial protegida neste dispositivo."
+                pendingEnrollmentId != null && pendingEnrollmentToken != null -> "Permissões configuradas. Finalizando o vínculo seguro com o servidor…"
+                else -> "As permissões locais foram configuradas, mas nenhum link de autorização está pendente. Gere e abra um link válido para iniciar o vínculo."
             }
             textSize = 15f
             setTextColor(0xFF713B20.toInt())
-        })
+        }
+        root.addView(enrollmentStatus)
+        if (pendingEnrollmentId != null && pendingEnrollmentToken != null && !securePrefs.contains("device_token")) {
+            claimEnrollment(enrollmentStatus)
+        }
         root.addView(Button(this).apply {
             text = "VOLTAR AO INÍCIO"
             setOnClickListener { home() }
