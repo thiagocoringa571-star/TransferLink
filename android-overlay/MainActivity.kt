@@ -150,7 +150,7 @@ class MainActivity : AppCompatActivity() {
         status.text = "Gerando link de autorização…"
         network.execute {
             try {
-                val connection = (URL("$"+"workerBase/api/enrollment-links").openConnection() as HttpURLConnection).apply {
+                val connection = (URL("$workerBase/api/enrollment-links").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 15000
                     readTimeout = 15000
