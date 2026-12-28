@@ -111,17 +111,28 @@ export default {
       if (url.pathname === "/api/enrollment-links" && request.method === "POST") {
         const id = crypto.randomUUID();
         const token = randomToken();
+        const controllerToken = randomToken();
         const expiresAt = Date.now() + 2 * 60 * 60 * 1000;
         const enrollmentStore = env.ENROLLMENT_LINKS.get(env.ENROLLMENT_LINKS.idFromName("global"));
         const created = await enrollmentStore.fetch("https://enrollment.internal/create", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ id, tokenHash: await digest(token), createdAt: Date.now(), expiresAt })
+          body: JSON.stringify({ id, tokenHash: await digest(token), controllerTokenHash: await digest(controllerToken), createdAt: Date.now(), expiresAt })
         });
         if (!created.ok) return cors(json({ error: "Não foi possível criar o link de autorização." }, 503), origin);
         const base = env.PUBLIC_BASE_URL || url.origin;
         const authorizationUrl = base + "/autorizar?id=" + encodeURIComponent(id) + "&token=" + encodeURIComponent(token);
-        return cors(json({ authorizationUrl, expiresAt }, 201), origin);
+        return cors(json({ authorizationUrl, controllerToken, enrollmentId: id, expiresAt }, 201), origin);
+      }
+
+      const enrollmentStatusMatch = url.pathname.match(/^\\/api\\/enrollment-links\\/([a-f0-9-]{36})\\/status$/i);
+      if (enrollmentStatusMatch && request.method === "GET") {
+        const id = enrollmentStatusMatch[1];
+        const controllerToken = bearer(request);
+        if (controllerToken.length < 32 || controllerToken.length > 128) return cors(json({ error: "Credencial do controlador inválida." }, 401), origin);
+        const enrollmentStore = env.ENROLLMENT_LINKS.get(env.ENROLLMENT_LINKS.idFromName("global"));
+        const status = await enrollmentStore.fetch("https://enrollment.internal/status", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, controllerTokenHash: await digest(controllerToken) }) });
+        return cors(new Response(status.body, { status: status.status, headers: JSON_HEADERS }), origin);
       }
 
       if (url.pathname === "/api/enrollment-links/claim" && request.method === "POST") {
@@ -314,11 +325,12 @@ export class EnrollmentLinkStore {
 
     if (url.pathname === "/create") {
       if (!validId(input?.id) || typeof input?.tokenHash !== "string" ||
-          !/^[a-f0-9]{64}$/.test(input.tokenHash) || !Number.isFinite(input.expiresAt) ||
+          !/^[a-f0-9]{64}$/.test(input.tokenHash) || typeof input?.controllerTokenHash !== "string" ||
+          !/^[a-f0-9]{64}$/.test(input.controllerTokenHash) || !Number.isFinite(input.expiresAt) ||
           input.expiresAt <= Date.now() || input.expiresAt > Date.now() + 2 * 60 * 60 * 1000 + 60 * 1000) {
         return json({ error: "Dados de criação inválidos." }, 400);
       }
-      const record = { tokenHash: input.tokenHash, createdAt: input.createdAt, expiresAt: input.expiresAt, claimed: false };
+      const record = { tokenHash: input.tokenHash, controllerTokenHash: input.controllerTokenHash, createdAt: input.createdAt, expiresAt: input.expiresAt, claimed: false };
       const saved = await this.state.storage.transaction(async txn => {
         const existing = await txn.get("enroll:" + input.id);
         if (existing) return false;
@@ -326,6 +338,12 @@ export class EnrollmentLinkStore {
         return true;
       });
       return saved ? json({ created: true }, 201) : json({ error: "Identificador já existe." }, 409);
+    }
+
+    if (url.pathname === "/status") {
+      const record = await this.state.storage.get("enroll:" + input?.id);
+      if (!record || !input?.controllerTokenHash || record.controllerTokenHash !== input.controllerTokenHash) return json({ error: "Controlador não autorizado." }, 401);
+      return json({ paired: record.claimed === true, installationId: record.claimed ? record.installationId : null, linkedAt: record.claimedAt || null, deviceOnline: false });
     }
 
     if (url.pathname === "/validate") {
