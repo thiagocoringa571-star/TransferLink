@@ -112,20 +112,56 @@ export default {
         const id = crypto.randomUUID();
         const token = randomToken();
         const expiresAt = Date.now() + 10 * 60 * 1000;
-        await env.SESSIONS.put("enroll:" + id, JSON.stringify({ tokenHash: await digest(token), createdAt: Date.now(), expiresAt, claimed: false }), { expirationTtl: 600 });
+        const enrollmentStore = env.ENROLLMENT_LINKS.get(env.ENROLLMENT_LINKS.idFromName("global"));
+        const created = await enrollmentStore.fetch("https://enrollment.internal/create", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id, tokenHash: await digest(token), createdAt: Date.now(), expiresAt })
+        });
+        if (!created.ok) return cors(json({ error: "Não foi possível criar o link de autorização." }, 503), origin);
         const base = env.PUBLIC_BASE_URL || url.origin;
         const authorizationUrl = base + "/autorizar?id=" + encodeURIComponent(id) + "&token=" + encodeURIComponent(token);
         return cors(json({ authorizationUrl, expiresAt }, 201), origin);
+      }
+
+      if (url.pathname === "/api/enrollment-links/claim" && request.method === "POST") {
+        let input;
+        try { input = await request.json(); } catch { return cors(json({ error: "JSON inválido." }, 400), origin); }
+        const id = String(input?.id || "");
+        const token = String(input?.token || "");
+        const installationId = String(input?.installationId || "");
+        if (!validId(id) || token.length < 32 || token.length > 128 ||
+            !/^[a-f0-9-]{36}$/i.test(installationId)) {
+          return cors(json({ error: "Dados de resgate inválidos." }, 400), origin);
+        }
+        const deviceToken = randomToken();
+        const enrollmentStore = env.ENROLLMENT_LINKS.get(env.ENROLLMENT_LINKS.idFromName("global"));
+        const claimed = await enrollmentStore.fetch("https://enrollment.internal/claim", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            id,
+            tokenHash: await digest(token),
+            installationId,
+            deviceTokenHash: await digest(deviceToken),
+            claimedAt: Date.now()
+          })
+        });
+        if (!claimed.ok) return cors(json({ error: "Link expirado, inválido ou já utilizado." }, claimed.status), origin);
+        return cors(json({ paired: true, deviceToken, installationId }), origin);
       }
 
       if (url.pathname === "/autorizar" && request.method === "GET") {
         const id = url.searchParams.get("id") || "";
         const token = url.searchParams.get("token") || "";
         if (!validId(id) || !token) return cors(json({ error: "Link de autorização inválido." }, 400), origin);
-        const raw = await env.SESSIONS.get("enroll:" + id);
-        if (!raw) return cors(json({ error: "Link expirado ou inexistente." }, 410), origin);
-        const enrollment = JSON.parse(raw);
-        if (enrollment.claimed || Date.now() > enrollment.expiresAt || (await digest(token)) !== enrollment.tokenHash) return cors(json({ error: "Link expirado ou já utilizado." }, 410), origin);
+        const enrollmentStore = env.ENROLLMENT_LINKS.get(env.ENROLLMENT_LINKS.idFromName("global"));
+        const checked = await enrollmentStore.fetch("https://enrollment.internal/validate", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id, tokenHash: await digest(token) })
+        });
+        if (!checked.ok) return cors(json({ error: "Link expirado, inválido ou já utilizado." }, checked.status), origin);
         return cors(authorizationLanding(url.origin, id, token), origin);
       }
       if (url.pathname.startsWith("/control/") && request.method === "GET") {
@@ -255,3 +291,69 @@ export default {
     }
   }
 };
+
+
+/**
+ * Serializes enrollment-link creation, validation and redemption.
+ * Durable Object storage is the authority for single-use state; KV is not used
+ * for this security-sensitive transition because it has no compare-and-swap.
+ */
+export class EnrollmentLinkStore {
+  constructor(state, env) {
+    this.state = state;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method !== "POST") return json({ error: "Método não permitido." }, 405);
+    let input;
+    try { input = await request.json(); } catch { return json({ error: "JSON inválido." }, 400); }
+
+    if (url.pathname === "/create") {
+      if (!validId(input?.id) || typeof input?.tokenHash !== "string" ||
+          !/^[a-f0-9]{64}$/.test(input.tokenHash) || !Number.isFinite(input.expiresAt) ||
+          input.expiresAt <= Date.now() || input.expiresAt > Date.now() + 11 * 60 * 1000) {
+        return json({ error: "Dados de criação inválidos." }, 400);
+      }
+      const record = { tokenHash: input.tokenHash, createdAt: input.createdAt, expiresAt: input.expiresAt, claimed: false };
+      const saved = await this.state.storage.transaction(async txn => {
+        const existing = await txn.get("enroll:" + input.id);
+        if (existing) return false;
+        await txn.put("enroll:" + input.id, record);
+        return true;
+      });
+      return saved ? json({ created: true }, 201) : json({ error: "Identificador já existe." }, 409);
+    }
+
+    if (url.pathname === "/validate") {
+      const record = await this.state.storage.get("enroll:" + input?.id);
+      if (!record || record.claimed || Date.now() > record.expiresAt ||
+          record.tokenHash !== input?.tokenHash) {
+        return json({ error: "Link inválido, expirado ou utilizado." }, 410);
+      }
+      return json({ valid: true });
+    }
+
+    if (url.pathname === "/claim") {
+      if (!validId(input?.id) || !/^[a-f0-9]{64}$/.test(input?.tokenHash || "") ||
+          !/^[a-f0-9-]{36}$/i.test(input?.installationId || "") ||
+          !/^[a-f0-9]{64}$/.test(input?.deviceTokenHash || "")) {
+        return json({ error: "Dados de resgate inválidos." }, 400);
+      }
+      const result = await this.state.storage.transaction(async txn => {
+        const record = await txn.get("enroll:" + input.id);
+        if (!record || record.claimed || Date.now() > record.expiresAt ||
+            record.tokenHash !== input.tokenHash) return false;
+        record.claimed = true;
+        record.claimedAt = input.claimedAt;
+        record.installationId = input.installationId;
+        record.deviceTokenHash = input.deviceTokenHash;
+        await txn.put("enroll:" + input.id, record);
+        return true;
+      });
+      return result ? json({ claimed: true }) : json({ error: "Link inválido, expirado ou já utilizado." }, 410);
+    }
+
+    return json({ error: "Rota interna não encontrada." }, 404);
+  }
+}
