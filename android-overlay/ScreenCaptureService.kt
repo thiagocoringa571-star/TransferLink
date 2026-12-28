@@ -51,6 +51,7 @@ class ScreenCaptureService : Service() {
     private var peerConnection: PeerConnection? = null
     private var activeSessionId: String? = null
     private var signalingStarted = false
+    private var remoteIceSeen = 0
     private val signalingHandler = Handler(Looper.getMainLooper())
     private val signalingNetwork = Executors.newSingleThreadExecutor()
     private val pendingTask = object : Runnable { override fun run() { pollPendingSession(); if (activeSessionId == null) signalingHandler.postDelayed(this, 3000) } }
@@ -276,11 +277,12 @@ class ScreenCaptureService : Service() {
                 iceConnection.disconnect()
                 if (iceCode in 200..299) {
                     val candidates = JSONObject(iceBody).optJSONArray("candidates") ?: JSONArray()
-                    for (i in 0 until candidates.length()) {
+                    for (i in remoteIceSeen until candidates.length()) {
                         val c = candidates.optJSONObject(i) ?: continue
                         val candidate = IceCandidate(c.optString("sdpMid"), c.optInt("sdpMLineIndex"), c.optString("candidate"))
                         try { pc.addIceCandidate(candidate) } catch (_: Exception) { }
                     }
+                    remoteIceSeen = candidates.length()
                 }
             } catch (_: Exception) { }
         }
@@ -364,6 +366,7 @@ class ScreenCaptureService : Service() {
         peerConnection?.dispose()
         peerConnection = null
         activeSessionId = null
+        remoteIceSeen = 0
         signalingNetwork.shutdownNow()
         heartbeatNetwork.shutdownNow()
         releaseCapture()
