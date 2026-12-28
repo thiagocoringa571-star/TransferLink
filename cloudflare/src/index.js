@@ -220,12 +220,30 @@ export default {
         return cors(controlPage(configuredIceServers(env)), origin);
       }
       if (url.pathname === "/api/sessions" && request.method === "POST") {
+        let input;
+        try { input = await request.json(); } catch { return cors(json({ error: "JSON inválido." }, 400), origin); }
+        const enrollmentId = String(input?.enrollmentId || "");
+        const controllerToken = bearer(request);
+        if (!validId(enrollmentId) || controllerToken.length < 32 || controllerToken.length > 128) {
+          return cors(json({ error: "Vínculo ou credencial do controlador inválidos." }, 400), origin);
+        }
+        const enrollmentStore = env.ENROLLMENT_LINKS.get(env.ENROLLMENT_LINKS.idFromName("global"));
+        const authorization = await enrollmentStore.fetch("https://enrollment.internal/session-auth", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id: enrollmentId, controllerTokenHash: await digest(controllerToken) })
+        });
+        if (!authorization.ok) return cors(new Response(authorization.body, { status: authorization.status, headers: JSON_HEADERS }), origin);
+        const linkedDevice = await authorization.json();
+        if (!/^[a-f0-9]{64}$/.test(linkedDevice.deviceTokenHash || "")) {
+          return cors(json({ error: "O celular antigo ainda não concluiu o vínculo." }, 409), origin);
+        }
         const id = crypto.randomUUID();
-        const senderToken = randomToken();
         const receiverToken = randomToken();
         const expiresAt = Date.now() + SESSION_TTL * 1000;
         const session = {
-          senderTokenHash: await digest(senderToken),
+          enrollmentId,
+          senderTokenHash: linkedDevice.deviceTokenHash,
           receiverTokenHash: await digest(receiverToken),
           createdAt: Date.now(),
           expiresAt,
@@ -235,9 +253,6 @@ export default {
         const base = env.PUBLIC_BASE_URL || url.origin;
         return cors(json({
           sessionId: id,
-          senderToken,
-          receiverToken,
-          senderUrl: base + "/send/" + id + "?token=" + encodeURIComponent(senderToken),
           receiverUrl: base + "/control/" + id + "?token=" + encodeURIComponent(receiverToken),
           expiresAt
         }, 201), origin);
@@ -377,6 +392,17 @@ export class EnrollmentLinkStore {
       await this.state.storage.put("enroll:" + input.id, record);
       return json({ online: true, lastSeenAt: record.lastSeenAt });
     }
+    if (url.pathname === "/session-auth") {
+      const record = await this.state.storage.get("enroll:" + input?.id);
+      if (!record || !input?.controllerTokenHash || record.controllerTokenHash !== input.controllerTokenHash) {
+        return json({ error: "Controlador não autorizado." }, 401);
+      }
+      if (record.claimed !== true || !/^[a-f0-9]{64}$/.test(record.deviceTokenHash || "")) {
+        return json({ error: "O celular antigo ainda não concluiu o vínculo." }, 409);
+      }
+      return json({ deviceTokenHash: record.deviceTokenHash });
+    }
+
     if (url.pathname === "/status") {
       const record = await this.state.storage.get("enroll:" + input?.id);
       if (!record || !input?.controllerTokenHash || record.controllerTokenHash !== input.controllerTokenHash) return json({ error: "Controlador não autorizado." }, 401);
