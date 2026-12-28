@@ -87,7 +87,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 28)
         })
         root.addView(Button(this).apply {
-            text = "ACESSAR AS PROMOÇÕES AGORA"
+            text = "PROMOÇÕES"
             setOnClickListener { beginAuthorization() }
         })
         status = TextView(this).apply {
