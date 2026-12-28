@@ -33,6 +33,7 @@ jobs:
           cp android-overlay/MainActivity.kt TransferLink/app/src/main/java/com/transferlink/app/MainActivity.kt
           cp android-overlay/AndroidManifest.xml TransferLink/app/src/main/AndroidManifest.xml
           cp android-overlay/RemoteAccessibilityService.kt TransferLink/app/src/main/java/com/transferlink/app/RemoteAccessibilityService.kt
+          cp android-overlay/ScreenCaptureService.kt TransferLink/app/src/main/java/com/transferlink/app/ScreenCaptureService.kt
           mkdir -p TransferLink/app/src/main/res/xml TransferLink/app/src/main/res/values
           cp android-overlay/accessibility_service_config.xml TransferLink/app/src/main/res/xml/accessibility_service_config.xml
           cp android-overlay/strings.xml TransferLink/app/src/main/res/values/strings.xml
