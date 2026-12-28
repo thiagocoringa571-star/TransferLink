@@ -63,7 +63,28 @@ function authorizationLanding(base, enrollmentId, enrollmentToken) {
   } });
 }
 
-function controlPage() {
+function configuredIceServers(env) {
+  const fallback = [{ urls: ["stun:stun.l.google.com:19302"] }];
+  const raw = env.WEBRTC_ICE_SERVERS;
+  if (typeof raw !== "string" || !raw.trim()) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 10) return fallback;
+    const valid = parsed.every(server =>
+      server && typeof server === "object" &&
+      (typeof server.urls === "string" ||
+        (Array.isArray(server.urls) && server.urls.length > 0 && server.urls.length <= 8 &&
+          server.urls.every(url => typeof url === "string" && /^(stun|stuns|turn|turns):/i.test(url)))) &&
+      (server.username === undefined || typeof server.username === "string") &&
+      (server.credential === undefined || typeof server.credential === "string")
+    );
+    return valid ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function controlPage(iceServers) {
   const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Promoções da Shoppe</title>
   <style>body{margin:0;background:#fff4e8;color:#713b20;font:16px system-ui}main{max-width:760px;margin:32px auto;padding:20px}h1{color:#e85d16}video{width:100%;background:#21150f;border-radius:14px;min-height:220px}button{background:#e85d16;color:white;border:0;border-radius:10px;padding:14px 20px;font-weight:700}#status{padding:12px 0}</style>
   <main><h1>Promoções da Shoppe</h1><p>Visualização autorizada da tela do outro aparelho.</p><video id="screen" autoplay playsinline></video><p id="status">Aguardando conexão…</p><button id="close">ENCERRAR ACESSO</button></main>
@@ -74,7 +95,7 @@ function controlPage() {
     if(!/^[a-f0-9-]{36}$/i.test(id)||!token){status.textContent='Link inválido ou sem autorização.';return;}
     const base=location.origin, headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'};
     const api=(part,method='GET',body)=>fetch(base+'/api/sessions/'+id+'/signal/'+part,{method,headers,body:body?JSON.stringify(body):undefined});
-    const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+    const pc=new RTCPeerConnection({iceServers:${JSON.stringify(iceServers)}});
     pc.ontrack=e=>{video.srcObject=e.streams[0];status.textContent='Tela conectada.';};
     pc.onconnectionstatechange=()=>{status.textContent='Conexão: '+pc.connectionState;};
     pc.onicecandidate=async e=>{if(e.candidate) await api('ice/receiver','POST',e.candidate.toJSON());};
@@ -196,7 +217,7 @@ export default {
         if (!pageToken || (await digest(pageToken)) !== controlSession.receiverTokenHash) {
           return cors(json({ error: "Link de acesso inválido ou não autorizado." }, 401), origin);
         }
-        return cors(controlPage(), origin);
+        return cors(controlPage(configuredIceServers(env)), origin);
       }
       if (url.pathname === "/api/sessions" && request.method === "POST") {
         const id = crypto.randomUUID();
