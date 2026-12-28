@@ -76,7 +76,7 @@ export default {
       }
 
       // WebRTC signaling endpoints. Each operation is authorized for its publishing/reading peer.
-      const signalMatch = url.pathname.match(/^\\/api\\/sessions\\/([a-f0-9-]{36})\\/signal\\/(offer|answer|ice\\/sender|ice\\/receiver)$/i);
+      const signalMatch = url.pathname.match(/^\/api\/sessions\/([a-f0-9-]{36})\/signal\/(offer|answer|ice\/sender|ice\/receiver)$/i);
       if (signalMatch) {
         const [, signalId, channel] = signalMatch;
         const signalSession = await getSession(env, signalId);
