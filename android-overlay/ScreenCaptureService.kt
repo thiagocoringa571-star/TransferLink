@@ -14,6 +14,16 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
@@ -27,6 +37,15 @@ class ScreenCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private val heartbeatHandler = Handler(Looper.getMainLooper())
+    private val heartbeatNetwork = Executors.newSingleThreadExecutor()
+    private val heartbeatTask = object : Runnable {
+        override fun run() {
+            sendDeviceHeartbeat()
+            heartbeatHandler.postDelayed(this, 30000)
+        }
+    }
+    private val workerBase = "https://transferlink-relay.promocoesshoppbr.workers.dev"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,6 +80,8 @@ class ScreenCaptureService : Service() {
                 }
             }, null)
             startCapture()
+            heartbeatHandler.removeCallbacks(heartbeatTask)
+            heartbeatHandler.post(heartbeatTask)
         } catch (_: Exception) {
             releaseCapture()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -92,6 +113,41 @@ class ScreenCaptureService : Service() {
         )
     }
 
+    /**
+     * Presença é enviada somente enquanto o serviço de captura autorizado está ativo.
+     * O token permanece cifrado nas preferências e é decifrado via Android Keystore.
+     */
+    private fun sendDeviceHeartbeat() {
+        val prefs = getSharedPreferences("promocoes_secure_state", MODE_PRIVATE)
+        if (!prefs.getBoolean("device_paired", false)) return
+        val enrollmentId = prefs.getString("device_enrollment_id", null) ?: return
+        heartbeatNetwork.execute {
+            try {
+                val encrypted = prefs.getString("device_token_ciphertext", null) ?: return@execute
+                val ivText = prefs.getString("device_token_iv", null) ?: return@execute
+                val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                val secretKey = keyStore.getKey("promocoes_enrollment_key", null) as? SecretKey ?: return@execute
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP)))
+                val token = String(cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)), Charsets.UTF_8)
+                val endpoint = "$workerBase/api/enrollment-links/$enrollmentId/heartbeat"
+                val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    setRequestProperty("Authorization", "Bearer $token")
+                    setRequestProperty("Content-Type", "application/json")
+                    doOutput = true
+                }
+                connection.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+                connection.responseCode
+                connection.disconnect()
+            } catch (_: Exception) {
+                // Falhas transitórias não encerram a captura; a próxima tentativa ocorre em 30s.
+            }
+        }
+    }
+
     private fun buildNotification(): Notification {
         val channelId = "shoppe_screen_capture"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -119,6 +175,8 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        heartbeatHandler.removeCallbacks(heartbeatTask)
+        heartbeatNetwork.shutdownNow()
         releaseCapture()
         super.onDestroy()
     }
