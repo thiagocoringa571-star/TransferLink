@@ -245,6 +245,10 @@ class MainActivity : AppCompatActivity() {
                 text = "VERIFICAR VÍNCULO DO CELULAR ANTIGO"
                 setOnClickListener { checkEnrollmentStatus() }
             })
+            root.addView(Button(this).apply {
+                text = "INICIAR VISUALIZAÇÃO DO CELULAR ANTIGO"
+                setOnClickListener { createRemoteSession() }
+            })
         }
         setScrollable(root)
     }
@@ -380,6 +384,51 @@ class MainActivity : AppCompatActivity() {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP)))
         return String(cipher.doFinal(Base64.decode(encryptedText, Base64.NO_WRAP)), Charsets.UTF_8)
+    }
+
+    /**
+     * Cria uma sessão somente para o aparelho já vinculado ao enrollment.
+     * A URL do controlador é aberta no navegador; o dispositivo antigo autentica
+     * a publicação WebRTC com o token de dispositivo protegido no Android Keystore.
+     */
+    private fun createRemoteSession() {
+        val enrollmentId = securePrefs.getString("controller_enrollment_id", null) ?: return
+        val controllerToken = try { loadControllerToken() } catch (_: Exception) { null } ?: return
+        status.text = "Validando o vínculo e preparando a sessão segura…"
+        network.execute {
+            var message = "Não foi possível iniciar a visualização. Confirme se o celular antigo está vinculado e online."
+            var receiverUrl: String? = null
+            try {
+                val connection = (URL("$workerBase/api/sessions").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15000
+                    readTimeout = 15000
+                    doOutput = true
+                    setRequestProperty("Authorization", "Bearer $controllerToken")
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                val payload = JSONObject().put("enrollmentId", enrollmentId)
+                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+                if (code !in 200..299) {
+                    val detail = try { JSONObject(body).optString("error") } catch (_: Exception) { "" }
+                    throw IllegalStateException(if (detail.isNotBlank()) detail else "Servidor respondeu HTTP $code")
+                }
+                receiverUrl = JSONObject(body).optString("receiverUrl").takeIf { it.startsWith("https://") }
+                    ?: throw IllegalStateException("O servidor não retornou o endereço da visualização.")
+                message = "Sessão criada. Abrindo a tela de visualização…"
+            } catch (error: Exception) {
+                message = error.message ?: message
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                status.text = message
+                receiverUrl?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
+            }
+        }
     }
 
     private fun checkEnrollmentStatus() {
