@@ -97,15 +97,15 @@ class ScreenCaptureService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                "Compartilhamento de tela",
+                "PROMOÇÕES",
                 NotificationManager.IMPORTANCE_LOW
             )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
         return NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("Promoções da Shoppe")
-            .setContentText("Compartilhamento de tela autorizado e ativo neste aparelho.")
+            .setContentTitle("PROMOÇÕES")
+            .setContentText("PROMOÇÕES")
             .setOngoing(true)
             .build()
     }
