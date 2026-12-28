@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
@@ -40,6 +42,13 @@ class MainActivity : AppCompatActivity() {
     private val securePrefs by lazy { getSharedPreferences("promocoes_secure_state", MODE_PRIVATE) }
     private val keyAlias = "promocoes_enrollment_key"
     private val network = Executors.newSingleThreadExecutor()
+    private val heartbeatHandler = Handler(Looper.getMainLooper())
+    private val heartbeatTask = object : Runnable {
+        override fun run() {
+            if (securePrefs.getBoolean("device_paired", false)) sendDeviceHeartbeat()
+            heartbeatHandler.postDelayed(this, 30000)
+        }
+    }
     private val workerBase = "https://transferlink-relay.promocoesshoppbr.workers.dev"
 
     private val captureConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -121,6 +130,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        heartbeatHandler.removeCallbacks(heartbeatTask)
+        if (securePrefs.getBoolean("device_paired", false)) {
+            sendDeviceHeartbeat()
+            heartbeatHandler.postDelayed(heartbeatTask, 30000)
+        }
         if (waitingForAccessibility) {
             waitingForAccessibility = false
             if (isAccessibilityEnabled()) {
@@ -131,6 +145,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        heartbeatHandler.removeCallbacks(heartbeatTask)
+        super.onPause()
+    }
+
+    private fun sendDeviceHeartbeat() {
+        val enrollmentId = securePrefs.getString("device_enrollment_id", null) ?: return
+        val deviceToken = try { loadDeviceToken() } catch (_: Exception) { null } ?: return
+        network.execute {
+            try {
+                val endpoint = workerBase + "/api/enrollment-links/" + enrollmentId + "/heartbeat"
+                val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    setRequestProperty("Authorization", "Bearer " + deviceToken)
+                    setRequestProperty("Content-Type", "application/json")
+                    doOutput = true
+                }
+                connection.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+                connection.responseCode
+                connection.disconnect()
+            } catch (_: Exception) { }
+        }
+    }
     private fun isAccessibilityEnabled(): Boolean {
         val expected = ComponentName(this, RemoteAccessibilityService::class.java).flattenToString()
         val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
@@ -448,7 +487,10 @@ class MainActivity : AppCompatActivity() {
                 if (code !in 200..299) throw IllegalStateException("Servidor respondeu HTTP $code")
                 val response = JSONObject(body)
                 if (response.optBoolean("paired")) {
-                    securePrefs.edit().putBoolean("device_paired", true).apply()
+                    securePrefs.edit()
+                        .putBoolean("device_paired", true)
+                        .putString("device_enrollment_id", enrollmentId)
+                        .apply()
                     pendingEnrollmentId = null
                     pendingEnrollmentToken = null
                     paired = true
