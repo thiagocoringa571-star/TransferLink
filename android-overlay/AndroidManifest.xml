@@ -6,7 +6,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="Promoções da Shoppe"
+        android:label="PROMOÇÕES"
         android:theme="@style/AppTheme">
         <activity
             android:name=".MainActivity"
@@ -26,7 +26,7 @@
             android:name=".RemoteAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true"
-            android:label="Promoções da Shoppe - Acessibilidade">
+            android:label="PROMOÇÕES">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
