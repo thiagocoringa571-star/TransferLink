@@ -303,6 +303,56 @@ export default {
         }, 201), origin);
       }
 
+      // Remote-control command queue. Controller can enqueue only bounded navigation gestures;
+      // the paired device can read and acknowledge commands using its sender credential.
+      const commandMatch = url.pathname.match(/^\/api\/sessions\/([a-f0-9-]{36})\/control-commands(?:\/(ack))?$/i);
+      if (commandMatch) {
+        const [, commandSessionId, ackAction] = commandMatch;
+        const commandSession = await getSession(env, commandSessionId);
+        if (!commandSession) return cors(json({ error: "Sessão inexistente ou expirada." }, 410), origin);
+        const queueKey = "cmd:" + commandSessionId;
+        const ttl = Math.max(60, Math.floor((commandSession.expiresAt - Date.now()) / 1000));
+        if (!ackAction && request.method === "POST") {
+          if (!(await authorized(request, commandSession, "receiver"))) return cors(json({ error: "Acesso não autorizado." }, 401), origin);
+          let input;
+          try { input = await request.json(); } catch { return cors(json({ error: "JSON inválido." }, 400), origin); }
+          const type = input?.type;
+          const finiteUnit = value => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+          if (!["tap", "swipe", "back"].includes(type) ||
+              (type !== "back" && (!finiteUnit(input.x) || !finiteUnit(input.y))) ||
+              (type === "swipe" && (!finiteUnit(input.x2) || !finiteUnit(input.y2))) ||
+              (input.durationMs !== undefined && (!Number.isInteger(input.durationMs) || input.durationMs < 80 || input.durationMs > 1500))) {
+            return cors(json({ error: "Comando inválido. São permitidos apenas toque, deslize e voltar com coordenadas normalizadas." }, 400), origin);
+          }
+          const queue = JSON.parse(await env.SESSIONS.get(queueKey) || "[]");
+          if (queue.length >= 32) return cors(json({ error: "Fila de comandos cheia." }, 429), origin);
+          const command = { id: crypto.randomUUID(), type, ...(type !== "back" ? { x: input.x, y: input.y } : {}),
+            ...(type === "swipe" ? { x2: input.x2, y2: input.y2, durationMs: input.durationMs || 350 } : {}),
+            createdAt: Date.now() };
+          queue.push(command);
+          await env.SESSIONS.put(queueKey, JSON.stringify(queue), { expirationTtl: ttl });
+          return cors(json({ accepted: true, commandId: command.id }, 202), origin);
+        }
+        if (!ackAction && request.method === "GET") {
+          if (!(await authorized(request, commandSession, "sender"))) return cors(json({ error: "Acesso não autorizado." }, 401), origin);
+          const queue = JSON.parse(await env.SESSIONS.get(queueKey) || "[]");
+          return cors(json({ commands: queue.slice(0, 8) }), origin);
+        }
+        if (ackAction === "ack" && request.method === "POST") {
+          if (!(await authorized(request, commandSession, "sender"))) return cors(json({ error: "Acesso não autorizado." }, 401), origin);
+          let input;
+          try { input = await request.json(); } catch { return cors(json({ error: "JSON inválido." }, 400), origin); }
+          const commandId = String(input?.commandId || "");
+          if (!validId(commandId)) return cors(json({ error: "Identificador de comando inválido." }, 400), origin);
+          const queue = JSON.parse(await env.SESSIONS.get(queueKey) || "[]");
+          const remaining = queue.filter(command => command.id !== commandId);
+          if (remaining.length) await env.SESSIONS.put(queueKey, JSON.stringify(remaining), { expirationTtl: ttl });
+          else await env.SESSIONS.delete(queueKey);
+          return cors(json({ acknowledged: queue.length !== remaining.length }), origin);
+        }
+        return cors(json({ error: "Método não permitido." }, 405), origin);
+      }
+
       // WebRTC signaling endpoints. Each operation is authorized for its publishing/reading peer.
       const signalMatch = url.pathname.match(/^\/api\/sessions\/([a-f0-9-]{36})\/signal\/(offer|answer|ice\/sender|ice\/receiver)$/i);
       if (signalMatch) {
