@@ -44,7 +44,7 @@ function cors(response, origin) {
 }
 
 function controlPage() {
-  const html = \`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Promoções da Shoppe</title>
+  const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Promoções da Shoppe</title>
   <style>body{margin:0;background:#fff4e8;color:#713b20;font:16px system-ui}main{max-width:760px;margin:32px auto;padding:20px}h1{color:#e85d16}video{width:100%;background:#21150f;border-radius:14px;min-height:220px}button{background:#e85d16;color:white;border:0;border-radius:10px;padding:14px 20px;font-weight:700}#status{padding:12px 0}</style>
   <main><h1>Promoções da Shoppe</h1><p>Visualização autorizada da tela do outro aparelho.</p><video id="screen" autoplay playsinline></video><p id="status">Aguardando conexão…</p><button id="close">ENCERRAR ACESSO</button></main>
   <script>
@@ -68,7 +68,7 @@ function controlPage() {
       await new Promise(resolve=>setTimeout(resolve,1200));
     }
   })();
-  </script></main></html>\`;
+  </script></main></html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' blob:" } });
 }
 
