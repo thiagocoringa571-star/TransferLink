@@ -7,11 +7,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
-import android.media.ImageReader
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import android.os.Handler
@@ -26,17 +21,26 @@ import javax.crypto.spec.GCMParameterSpec
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import org.webrtc.EglBase
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.ScreenCapturerAndroid
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
 import androidx.core.app.NotificationCompat
 
 /**
- * Primeira etapa de captura: exige consentimento MediaProjection do Android.
- * Os frames são descartados localmente nesta versão; nada é enviado ou armazenado.
- * A próxima etapa conectará um consumidor WebRTC autenticado.
+ * Captura consentida via MediaProjection usando a fonte de vídeo WebRTC.
+ * Nesta etapa a trilha é criada localmente; o envio remoto ainda depende da
+ * negociação PeerConnection autenticada, implementada na próxima etapa.
  */
 class ScreenCaptureService : Service() {
-    private var projection: MediaProjection? = null
-    private var virtualDisplay: VirtualDisplay? = null
-    private var imageReader: ImageReader? = null
+    private var eglBase: EglBase? = null
+    private var peerFactory: PeerConnectionFactory? = null
+    private var surfaceTextureHelper: SurfaceTextureHelper? = null
+    private var videoSource: VideoSource? = null
+    private var screenCapturer: ScreenCapturerAndroid? = null
+    private var screenTrack: VideoTrack? = null
     private val heartbeatHandler = Handler(Looper.getMainLooper())
     private val heartbeatNetwork = Executors.newSingleThreadExecutor()
     private val heartbeatTask = object : Runnable {
@@ -70,16 +74,7 @@ class ScreenCaptureService : Service() {
         }
 
         try {
-            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projection = manager.getMediaProjection(resultCode, resultData)
-            projection?.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() {
-                    releaseCapture()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                }
-            }, null)
-            startCapture()
+            startCapture(resultData)
             heartbeatHandler.removeCallbacks(heartbeatTask)
             heartbeatHandler.post(heartbeatTask)
         } catch (_: Exception) {
@@ -90,27 +85,35 @@ class ScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startCapture() {
+    private fun startCapture(resultData: Intent) {
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
         val width = metrics.widthPixels.coerceAtLeast(1)
         val height = metrics.heightPixels.coerceAtLeast(1)
-        imageReader = ImageReader.newInstance(width, height, android.graphics.PixelFormat.RGBA_8888, 2)
-        imageReader?.setOnImageAvailableListener({ reader ->
-            // Captura consentida, sem persistência: libera cada frame após recebê-lo.
-            reader.acquireLatestImage()?.close()
-        }, null)
-        virtualDisplay = projection?.createVirtualDisplay(
-            "PromocoesDaShoppeScreen",
-            width,
-            height,
-            metrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader?.surface,
-            null,
-            null
+
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions.builder(applicationContext).createInitializationOptions()
         )
+        eglBase = EglBase.create()
+        peerFactory = PeerConnectionFactory.builder().createPeerConnectionFactory()
+        videoSource = peerFactory?.createVideoSource(true)
+        surfaceTextureHelper = SurfaceTextureHelper.create(
+            "PromocoesDaShoppeScreenCapture",
+            eglBase?.eglBaseContext
+        )
+        val capturer = ScreenCapturerAndroid(resultData, object : android.media.projection.MediaProjection.Callback() {
+            override fun onStop() {
+                releaseCapture()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        })
+        screenCapturer = capturer
+        capturer.initialize(surfaceTextureHelper, this, videoSource?.capturerObserver)
+        capturer.startCapture(width, height, 15)
+        screenTrack = peerFactory?.createVideoTrack("promocoes-screen-track", videoSource)
+        screenTrack?.setEnabled(true)
     }
 
     /**
@@ -167,11 +170,20 @@ class ScreenCaptureService : Service() {
     }
 
     private fun releaseCapture() {
-        virtualDisplay?.release()
-        virtualDisplay = null
-        imageReader?.close()
-        imageReader = null
-        projection = null
+        try { screenCapturer?.stopCapture() } catch (_: Exception) { }
+        screenTrack?.setEnabled(false)
+        screenTrack?.dispose()
+        screenTrack = null
+        screenCapturer?.dispose()
+        screenCapturer = null
+        surfaceTextureHelper?.dispose()
+        surfaceTextureHelper = null
+        videoSource?.dispose()
+        videoSource = null
+        peerFactory?.dispose()
+        peerFactory = null
+        eglBase?.release()
+        eglBase = null
     }
 
     override fun onDestroy() {
