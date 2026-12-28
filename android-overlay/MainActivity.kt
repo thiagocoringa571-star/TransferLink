@@ -3,6 +3,7 @@ package com.transferlink.app
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.os.Handler
