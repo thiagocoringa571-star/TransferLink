@@ -69,7 +69,14 @@ function controlPage() {
     }
   })();
   </script></main></html>`;
-  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' blob:" } });
+  return new Response(html, { headers: {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'self'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' blob:",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    "permissions-policy": "camera=(), microphone=(), geolocation=()"
+  } });
 }
 
 export default {
@@ -86,6 +93,10 @@ export default {
         if (!validId(controlId)) return cors(json({ error: "Link inválido." }, 400), origin);
         const controlSession = await getSession(env, controlId);
         if (!controlSession) return cors(json({ error: "Sessão inexistente ou expirada." }, 410), origin);
+        const pageToken = url.searchParams.get("token") || "";
+        if (!pageToken || (await digest(pageToken)) !== controlSession.receiverTokenHash) {
+          return cors(json({ error: "Link de acesso inválido ou não autorizado." }, 401), origin);
+        }
         return cors(controlPage(), origin);
       }
       if (url.pathname === "/api/sessions" && request.method === "POST") {
