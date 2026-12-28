@@ -21,6 +21,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Validate Cloudflare Worker JavaScript
+        run: node --check cloudflare/src/index.js
+
       - name: Extract Android project
         run: |
           unzip -o TransferLink_projeto_com_compilacao_nuvem.zip -d .
