@@ -125,7 +125,7 @@ export default {
         return cors(json({ authorizationUrl, controllerToken, enrollmentId: id, expiresAt }, 201), origin);
       }
 
-      const enrollmentStatusMatch = url.pathname.match(/^\\/api\\/enrollment-links\\/([a-f0-9-]{36})\\/status$/i);
+      const enrollmentStatusMatch = url.pathname.match(/^\/api\/enrollment-links\/([a-f0-9-]{36})\/status$/i);
       if (enrollmentStatusMatch && request.method === "GET") {
         const id = enrollmentStatusMatch[1];
         const controllerToken = bearer(request);
