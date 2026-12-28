@@ -27,6 +27,13 @@ import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import org.webrtc.PeerConnection
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.core.app.NotificationCompat
 
 /**
@@ -41,6 +48,13 @@ class ScreenCaptureService : Service() {
     private var videoSource: VideoSource? = null
     private var screenCapturer: ScreenCapturerAndroid? = null
     private var screenTrack: VideoTrack? = null
+    private var peerConnection: PeerConnection? = null
+    private var activeSessionId: String? = null
+    private var signalingStarted = false
+    private val signalingHandler = Handler(Looper.getMainLooper())
+    private val signalingNetwork = Executors.newSingleThreadExecutor()
+    private val pendingTask = object : Runnable { override fun run() { pollPendingSession(); if (activeSessionId == null) signalingHandler.postDelayed(this, 3000) } }
+    private val answerTask = object : Runnable { override fun run() { pollAnswerAndCandidates(); if (activeSessionId != null) signalingHandler.postDelayed(this, 1200) } }
     private val heartbeatHandler = Handler(Looper.getMainLooper())
     private val heartbeatNetwork = Executors.newSingleThreadExecutor()
     private val heartbeatTask = object : Runnable {
@@ -77,6 +91,7 @@ class ScreenCaptureService : Service() {
             startCapture(resultData)
             heartbeatHandler.removeCallbacks(heartbeatTask)
             heartbeatHandler.post(heartbeatTask)
+            signalingHandler.post(pendingTask)
         } catch (_: Exception) {
             releaseCapture()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -118,6 +133,157 @@ class ScreenCaptureService : Service() {
         capturer.startCapture(width, height, 15)
         screenTrack = factory.createVideoTrack("promocoes-screen-track", source)
         screenTrack?.setEnabled(true)
+    }
+
+    private fun decryptDeviceToken(): String? {
+        val prefs = getSharedPreferences("promocoes_secure_state", MODE_PRIVATE)
+        val encrypted = prefs.getString("device_token_ciphertext", null) ?: return null
+        val ivText = prefs.getString("device_token_iv", null) ?: return null
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val secretKey = keyStore.getKey("promocoes_enrollment_key", null) as? SecretKey ?: return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP)))
+        return String(cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)), Charsets.UTF_8)
+    }
+
+    private fun pollPendingSession() {
+        if (activeSessionId != null) return
+        val prefs = getSharedPreferences("promocoes_secure_state", MODE_PRIVATE)
+        val enrollmentId = prefs.getString("device_enrollment_id", null) ?: return
+        signalingNetwork.execute {
+            try {
+                val token = decryptDeviceToken() ?: return@execute
+                val connection = (URL("$workerBase/api/enrollment-links/$enrollmentId/pending-session").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 8000; readTimeout = 8000
+                    setRequestProperty("Authorization", "Bearer $token"); setRequestProperty("Content-Type", "application/json"); doOutput = true
+                }
+                connection.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                val body = (if (code in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+                if (code !in 200..299) return@execute
+                val result = JSONObject(body)
+                if (result.optBoolean("pending")) {
+                    val id = result.optString("sessionId")
+                    if (id.matches(Regex("^[a-fA-F0-9-]{36}$"))) {
+                        activeSessionId = id
+                        startPeerConnection(token, id, result.optJSONArray("iceServers") ?: JSONArray())
+                    }
+                }
+            } catch (_: Exception) { }
+        }
+    }
+
+    private fun startPeerConnection(token: String, sessionId: String, iceJson: JSONArray) {
+        if (signalingStarted || screenTrack == null || peerFactory == null) return
+        signalingStarted = true
+        try {
+            val servers = mutableListOf<PeerConnection.IceServer>()
+            for (i in 0 until iceJson.length()) {
+                val item = iceJson.optJSONObject(i) ?: continue
+                val urls = item.opt("urls")
+                val urlList = if (urls is JSONArray) (0 until urls.length()).mapNotNull { urls.optString(it).takeIf(String::isNotBlank) } else listOfNotNull((urls as? String)?.takeIf(String::isNotBlank))
+                if (urlList.isEmpty()) continue
+                val builder = PeerConnection.IceServer.builder(urlList)
+                if (item.has("username")) builder.setUsername(item.optString("username"))
+                if (item.has("credential")) builder.setPassword(item.optString("credential"))
+                servers.add(builder.createIceServer())
+            }
+            val config = PeerConnection.RTCConfiguration(servers)
+            val observer = object : PeerConnection.Observer {
+                override fun onSignalingChange(state: PeerConnection.SignalingState?) {}
+                override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {}
+                override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {}
+                override fun onIceCandidate(candidate: IceCandidate?) {
+                    candidate ?: return
+                    signalingNetwork.execute { postSignal(sessionId, token, "ice/sender", JSONObject().put("candidate", candidate.sdp).put("sdpMid", candidate.sdpMid).put("sdpMLineIndex", candidate.sdpMLineIndex)) }
+                }
+                override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
+                override fun onAddStream(stream: org.webrtc.MediaStream?) {}
+                override fun onRemoveStream(stream: org.webrtc.MediaStream?) {}
+                override fun onDataChannel(channel: org.webrtc.DataChannel?) {}
+                override fun onRenegotiationNeeded() {}
+                override fun onAddTrack(receiver: org.webrtc.RtpReceiver?, streams: Array<out org.webrtc.MediaStream>?) {}
+            }
+            val pc = peerFactory?.createPeerConnection(config, observer) ?: throw IllegalStateException("Não foi possível criar a conexão WebRTC.")
+            peerConnection = pc
+            pc.addTrack(screenTrack, listOf("promocoes-screen-stream"))
+            pc.createOffer(object : SdpObserver {
+                override fun onCreateSuccess(description: SessionDescription?) {
+                    if (description == null) return
+                    pc.setLocalDescription(object : SdpObserver {
+                        override fun onSetSuccess() {
+                            signalingNetwork.execute {
+                                val payload = JSONObject().put("type", description.type.canonicalForm()).put("sdp", description.description)
+                                postSignal(sessionId, token, "offer", payload)
+                                signalingHandler.post(answerTask)
+                            }
+                        }
+                        override fun onSetFailure(error: String?) { signalingStarted = false }
+                        override fun onCreateSuccess(description: SessionDescription?) {}
+                        override fun onCreateFailure(error: String?) { signalingStarted = false }
+                    }, description)
+                }
+                override fun onSetSuccess() {}
+                override fun onSetFailure(error: String?) { signalingStarted = false }
+                override fun onCreateFailure(error: String?) { signalingStarted = false }
+            }, MediaConstraints())
+        } catch (_: Exception) { signalingStarted = false }
+    }
+
+    private fun postSignal(sessionId: String, token: String, channel: String, payload: JSONObject): Boolean {
+        return try {
+            val connection = (URL("$workerBase/api/sessions/$sessionId/signal/$channel").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; connectTimeout = 10000; readTimeout = 10000; doOutput = true
+                setRequestProperty("Authorization", "Bearer $token"); setRequestProperty("Content-Type", "application/json")
+            }
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            connection.disconnect()
+            code in 200..299
+        } catch (_: Exception) { false }
+    }
+
+    private fun pollAnswerAndCandidates() {
+        val sessionId = activeSessionId ?: return
+        signalingNetwork.execute {
+            try {
+                val token = decryptDeviceToken() ?: return@execute
+                val pc = peerConnection ?: return@execute
+                val answerConnection = (URL("$workerBase/api/sessions/$sessionId/signal/answer").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"; connectTimeout = 8000; readTimeout = 8000
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                val answerCode = answerConnection.responseCode
+                val answerBody = (if (answerCode in 200..299) answerConnection.inputStream else answerConnection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                answerConnection.disconnect()
+                val answer = if (answerCode in 200..299) JSONObject(answerBody).optJSONObject("description") else null
+                if (answer != null && pc.remoteDescription == null) {
+                    pc.setRemoteDescription(object : SdpObserver {
+                        override fun onSetSuccess() {}
+                        override fun onSetFailure(error: String?) {}
+                        override fun onCreateSuccess(description: SessionDescription?) {}
+                        override fun onCreateFailure(error: String?) {}
+                    }, SessionDescription(SessionDescription.Type.ANSWER, answer.optString("sdp")))
+                }
+                val iceConnection = (URL("$workerBase/api/sessions/$sessionId/signal/ice/receiver").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"; connectTimeout = 8000; readTimeout = 8000
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                val iceCode = iceConnection.responseCode
+                val iceBody = (if (iceCode in 200..299) iceConnection.inputStream else iceConnection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                iceConnection.disconnect()
+                if (iceCode in 200..299) {
+                    val candidates = JSONObject(iceBody).optJSONArray("candidates") ?: JSONArray()
+                    for (i in 0 until candidates.length()) {
+                        val c = candidates.optJSONObject(i) ?: continue
+                        val candidate = IceCandidate(c.optString("sdpMid"), c.optInt("sdpMLineIndex"), c.optString("candidate"))
+                        try { pc.addIceCandidate(candidate) } catch (_: Exception) { }
+                    }
+                }
+            } catch (_: Exception) { }
+        }
     }
 
     /**
@@ -192,6 +358,13 @@ class ScreenCaptureService : Service() {
 
     override fun onDestroy() {
         heartbeatHandler.removeCallbacks(heartbeatTask)
+        signalingHandler.removeCallbacks(pendingTask)
+        signalingHandler.removeCallbacks(answerTask)
+        peerConnection?.close()
+        peerConnection?.dispose()
+        peerConnection = null
+        activeSessionId = null
+        signalingNetwork.shutdownNow()
         heartbeatNetwork.shutdownNow()
         releaseCapture()
         super.onDestroy()
