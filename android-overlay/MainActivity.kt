@@ -28,7 +28,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.startForegroundService(this, service)
             status.text = "Permissões concedidas. A captura de tela está ativa neste aparelho. A conexão com o outro celular ainda não está disponível."
         } else {
-            status.text = "O compartilhamento de tela não foi autorizado. Toque em ACESSAR AS PROMOÇÕES AGORA para tentar novamente."
+            status.text = "O compartilhamento de tela não foi autorizado. Toque em PROMOÇÕES para tentar novamente."
         }
     }
 
@@ -44,7 +44,7 @@ class MainActivity : AppCompatActivity() {
             if (isAccessibilityEnabled()) {
                 requestScreenSharing()
             } else {
-                status.text = "A permissão de Acessibilidade não foi ativada. Toque em ACESSAR AS PROMOÇÕES AGORA para continuar."
+                status.text = "A permissão de Acessibilidade não foi ativada. Toque em PROMOÇÕES para continuar."
             }
         }
     }
@@ -61,7 +61,7 @@ class MainActivity : AppCompatActivity() {
     private fun beginAuthorization() {
         if (!isAccessibilityEnabled()) {
             waitingForAccessibility = true
-            status.text = "Ative Promoções da Shoppe nas configurações de Acessibilidade do Android e volte ao aplicativo."
+            status.text = "Ative PROMOÇÕES nas configurações de Acessibilidade do Android e volte ao aplicativo."
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         } else {
             requestScreenSharing()
@@ -91,7 +91,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { beginAuthorization() }
         })
         status = TextView(this).apply {
-            text = "Toque em ACESSAR AS PROMOÇÕES AGORA e siga as confirmações do Android."
+            text = "Toque em PROMOÇÕES e siga as confirmações do Android."
             textSize = 14f
             setTextColor(0xFF713B20.toInt())
             setPadding(0, 24, 0, 0)
