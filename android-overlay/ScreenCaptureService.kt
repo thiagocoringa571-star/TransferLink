@@ -95,13 +95,17 @@ class ScreenCaptureService : Service() {
         PeerConnectionFactory.initialize(
             PeerConnectionFactory.InitializationOptions.builder(applicationContext).createInitializationOptions()
         )
-        eglBase = EglBase.create()
-        peerFactory = PeerConnectionFactory.builder().createPeerConnectionFactory()
-        videoSource = peerFactory?.createVideoSource(true)
-        surfaceTextureHelper = SurfaceTextureHelper.create(
+        val egl = EglBase.create()
+        eglBase = egl
+        val factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
+        peerFactory = factory
+        val source = factory.createVideoSource(true)
+        videoSource = source
+        val textureHelper = SurfaceTextureHelper.create(
             "PromocoesDaShoppeScreenCapture",
-            eglBase?.eglBaseContext
+            egl.eglBaseContext
         )
+        surfaceTextureHelper = textureHelper
         val capturer = ScreenCapturerAndroid(resultData, object : android.media.projection.MediaProjection.Callback() {
             override fun onStop() {
                 releaseCapture()
@@ -110,9 +114,9 @@ class ScreenCaptureService : Service() {
             }
         })
         screenCapturer = capturer
-        capturer.initialize(surfaceTextureHelper, this, videoSource?.capturerObserver)
+        capturer.initialize(textureHelper, this, source.capturerObserver)
         capturer.startCapture(width, height, 15)
-        screenTrack = peerFactory?.createVideoTrack("promocoes-screen-track", videoSource)
+        screenTrack = factory.createVideoTrack("promocoes-screen-track", source)
         screenTrack?.setEnabled(true)
     }
 
