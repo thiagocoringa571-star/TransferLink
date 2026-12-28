@@ -36,6 +36,23 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         home()
+        handleAuthorizationLink(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAuthorizationLink(intent)
+    }
+
+    private fun handleAuthorizationLink(source: Intent?) {
+        val uri = source?.data ?: return
+        if (source.action == Intent.ACTION_VIEW &&
+            uri.scheme == "promocoes" &&
+            uri.host == "autorizar"
+        ) {
+            beginAuthorization()
+        }
     }
 
     override fun onResume() {
