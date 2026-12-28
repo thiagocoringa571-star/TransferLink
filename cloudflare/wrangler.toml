@@ -13,3 +13,12 @@ id = "fc14f328584e4f99aae697f3510ddb07"
 [[r2_buckets]]
 binding = "TRANSFERS"
 bucket_name = "transferlink-temporary"
+
+ 
+[[durable_objects.bindings]]
+name = "ENROLLMENT_LINKS"
+class_name = "EnrollmentLinkStore"
+
+[[migrations]]
+tag = "v1-enrollment-links"
+new_sqlite_classes = ["EnrollmentLinkStore"]
