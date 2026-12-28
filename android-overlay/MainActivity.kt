@@ -399,7 +399,11 @@ class MainActivity : AppCompatActivity() {
                 connection.disconnect()
                 if (code !in 200..299) throw IllegalStateException("HTTP $code")
                 val result = JSONObject(body)
-                message = if (result.optBoolean("paired")) "VÍNCULO CONFIRMADO. O celular antigo foi registrado." else "Aguardando o celular antigo concluir as autorizações e o vínculo."
+                message = when {
+                    !result.optBoolean("paired") -> "Aguardando o celular antigo concluir as autorizações e o vínculo."
+                    result.optBoolean("deviceOnline") -> "VÍNCULO CONFIRMADO. CELULAR ANTIGO ONLINE."
+                    else -> "VÍNCULO CONFIRMADO. CELULAR ANTIGO OFFLINE OU COM O APLICATIVO FECHADO."
+                }
             } catch (_: Exception) { }
             runOnUiThread { if (!isFinishing && !isDestroyed) status.text = message }
         }
