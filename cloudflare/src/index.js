@@ -155,6 +155,27 @@ export default {
         const heartbeat = await enrollmentStore.fetch("https://enrollment.internal/heartbeat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, deviceTokenHash: await digest(deviceToken), seenAt: Date.now() }) });
         return cors(new Response(heartbeat.body, { status: heartbeat.status, headers: JSON_HEADERS }), origin);
       }
+      const pendingSessionMatch = url.pathname.match(/^\/api\/enrollment-links\/([a-f0-9-]{36})\/pending-session$/i);
+      if (pendingSessionMatch && request.method === "POST") {
+        const enrollmentId = pendingSessionMatch[1];
+        const deviceToken = bearer(request);
+        if (deviceToken.length < 32 || deviceToken.length > 128) return cors(json({ error: "Credencial do aparelho inválida." }, 401), origin);
+        const pendingId = await env.SESSIONS.get("pending:" + enrollmentId);
+        if (!pendingId) return cors(json({ pending: false }), origin);
+        const pendingSession = await getSession(env, pendingId);
+        if (!pendingSession || pendingSession.enrollmentId !== enrollmentId ||
+            !(await authorized({ headers: new Headers({ authorization: "Bearer " + deviceToken }) }, pendingSession, "sender"))) {
+          await env.SESSIONS.delete("pending:" + enrollmentId);
+          return cors(json({ error: "Sessão pendente não autorizada." }, 401), origin);
+        }
+        await env.SESSIONS.delete("pending:" + enrollmentId);
+        pendingSession.deviceAcceptedAt = Date.now();
+        await env.SESSIONS.put("s:" + pendingId, JSON.stringify(pendingSession), {
+          expirationTtl: Math.max(60, Math.floor((pendingSession.expiresAt - Date.now()) / 1000))
+        });
+        return cors(json({ pending: true, sessionId: pendingId, iceServers: configuredIceServers(env) }), origin);
+      }
+
       const enrollmentStatusMatch = url.pathname.match(/^\/api\/enrollment-links\/([a-f0-9-]{36})\/status$/i);
       if (enrollmentStatusMatch && request.method === "GET") {
         const id = enrollmentStatusMatch[1];
@@ -250,6 +271,7 @@ export default {
           files: []
         };
         await env.SESSIONS.put("s:" + id, JSON.stringify(session), { expirationTtl: SESSION_TTL });
+        await env.SESSIONS.put("pending:" + enrollmentId, id, { expirationTtl: SESSION_TTL });
         const base = env.PUBLIC_BASE_URL || url.origin;
         return cors(json({
           sessionId: id,
