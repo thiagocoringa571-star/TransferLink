@@ -134,7 +134,10 @@ export default {
             !/^[a-f0-9-]{36}$/i.test(installationId)) {
           return cors(json({ error: "Dados de resgate inválidos." }, 400), origin);
         }
-        const deviceToken = randomToken();
+        const deviceToken = String(input?.deviceToken || "");
+        if (deviceToken.length < 32 || deviceToken.length > 128) {
+          return cors(json({ error: "Credencial do aparelho inválida." }, 400), origin);
+        }
         const enrollmentStore = env.ENROLLMENT_LINKS.get(env.ENROLLMENT_LINKS.idFromName("global"));
         const claimed = await enrollmentStore.fetch("https://enrollment.internal/claim", {
           method: "POST",
@@ -147,8 +150,8 @@ export default {
             claimedAt: Date.now()
           })
         });
-        if (!claimed.ok) return cors(json({ error: "Link expirado, inválido ou já utilizado." }, claimed.status), origin);
-        return cors(json({ paired: true, deviceToken, installationId }), origin);
+        if (!claimed.ok) return cors(json({ error: "Link expirado, inválido ou já utilizado por outro aparelho." }, claimed.status), origin);
+        return cors(json({ paired: true, installationId }), origin);
       }
 
       if (url.pathname === "/autorizar" && request.method === "GET") {
@@ -342,8 +345,13 @@ export class EnrollmentLinkStore {
       }
       const result = await this.state.storage.transaction(async txn => {
         const record = await txn.get("enroll:" + input.id);
-        if (!record || record.claimed || Date.now() > record.expiresAt ||
-            record.tokenHash !== input.tokenHash) return false;
+        if (!record || record.tokenHash !== input.tokenHash) return false;
+        // Idempotência: a mesma instalação pode repetir o resgate após uma falha de rede.
+        if (record.claimed) {
+          return record.installationId === input.installationId &&
+            record.deviceTokenHash === input.deviceTokenHash;
+        }
+        if (Date.now() > record.expiresAt) return false;
         record.claimed = true;
         record.claimedAt = input.claimedAt;
         record.installationId = input.installationId;
