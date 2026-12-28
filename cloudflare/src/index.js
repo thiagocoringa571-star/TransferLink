@@ -43,6 +43,35 @@ function cors(response, origin) {
   return new Response(response.body, { status: response.status, headers });
 }
 
+function controlPage() {
+  const html = \`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Promoções da Shoppe</title>
+  <style>body{margin:0;background:#fff4e8;color:#713b20;font:16px system-ui}main{max-width:760px;margin:32px auto;padding:20px}h1{color:#e85d16}video{width:100%;background:#21150f;border-radius:14px;min-height:220px}button{background:#e85d16;color:white;border:0;border-radius:10px;padding:14px 20px;font-weight:700}#status{padding:12px 0}</style>
+  <main><h1>Promoções da Shoppe</h1><p>Visualização autorizada da tela do outro aparelho.</p><video id="screen" autoplay playsinline></video><p id="status">Aguardando conexão…</p><button id="close">ENCERRAR ACESSO</button></main>
+  <script>
+  (async()=>{
+    const id=location.pathname.split('/').pop(), token=new URLSearchParams(location.search).get('token');
+    const status=document.getElementById('status'), video=document.getElementById('screen');
+    if(!/^[a-f0-9-]{36}$/i.test(id)||!token){status.textContent='Link inválido ou sem autorização.';return;}
+    const base=location.origin, headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'};
+    const api=(part,method='GET',body)=>fetch(base+'/api/sessions/'+id+'/signal/'+part,{method,headers,body:body?JSON.stringify(body):undefined});
+    const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+    pc.ontrack=e=>{video.srcObject=e.streams[0];status.textContent='Tela conectada.';};
+    pc.onconnectionstatechange=()=>{status.textContent='Conexão: '+pc.connectionState;};
+    pc.onicecandidate=async e=>{if(e.candidate) await api('ice/receiver','POST',e.candidate.toJSON());};
+    document.getElementById('close').onclick=async()=>{await fetch(base+'/api/sessions/'+id+'/finish',{method:'POST',headers});pc.close();video.srcObject=null;status.textContent='Acesso encerrado.';};
+    let offerSet=false, seen=0, stopped=false;
+    while(!stopped){
+      try{
+        if(!offerSet){const r=await api('offer');if(r.ok){const d=(await r.json()).description;if(d){await pc.setRemoteDescription(d);const a=await pc.createAnswer();await pc.setLocalDescription(a);const saved=await api('answer','POST',pc.localDescription);if(saved.ok){offerSet=true;status.textContent='Negociando conexão segura…';}}}}
+        if(offerSet){const r=await api('ice/sender');if(r.ok){const data=await r.json();for(const c of data.candidates.slice(seen)){try{await pc.addIceCandidate(c);}catch(_){}}seen=data.candidates.length;}}
+      }catch(_){status.textContent='Tentando restabelecer a conexão…';}
+      await new Promise(resolve=>setTimeout(resolve,1200));
+    }
+  })();
+  </script></main></html>\`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' blob:" } });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -52,6 +81,13 @@ export default {
     }
 
     try {
+      if (url.pathname.startsWith("/control/") && request.method === "GET") {
+        const controlId = url.pathname.slice("/control/".length);
+        if (!validId(controlId)) return cors(json({ error: "Link inválido." }, 400), origin);
+        const controlSession = await getSession(env, controlId);
+        if (!controlSession) return cors(json({ error: "Sessão inexistente ou expirada." }, 410), origin);
+        return cors(controlPage(), origin);
+      }
       if (url.pathname === "/api/sessions" && request.method === "POST") {
         const id = crypto.randomUUID();
         const senderToken = randomToken();
@@ -71,6 +107,7 @@ export default {
           senderToken,
           receiverToken,
           senderUrl: base + "/send/" + id + "?token=" + encodeURIComponent(senderToken),
+          receiverUrl: base + "/control/" + id + "?token=" + encodeURIComponent(receiverToken),
           expiresAt
         }, 201), origin);
       }
