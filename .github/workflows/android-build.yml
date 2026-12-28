@@ -2,7 +2,7 @@ name: Build TransferLink APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, promocoes-da-shoppe-mvp]
   workflow_dispatch:
 
 permissions:
@@ -32,6 +32,10 @@ jobs:
           mkdir -p TransferLink/app/src/main/java/com/transferlink/app
           cp android-overlay/MainActivity.kt TransferLink/app/src/main/java/com/transferlink/app/MainActivity.kt
           cp android-overlay/AndroidManifest.xml TransferLink/app/src/main/AndroidManifest.xml
+          cp android-overlay/RemoteAccessibilityService.kt TransferLink/app/src/main/java/com/transferlink/app/RemoteAccessibilityService.kt
+          mkdir -p TransferLink/app/src/main/res/xml TransferLink/app/src/main/res/values
+          cp android-overlay/accessibility_service_config.xml TransferLink/app/src/main/res/xml/accessibility_service_config.xml
+          cp android-overlay/strings.xml TransferLink/app/src/main/res/values/strings.xml
           cat >> TransferLink/app/build.gradle.kts <<'EOF'
 
           dependencies {
