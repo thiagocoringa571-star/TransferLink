@@ -43,6 +43,21 @@ function cors(response, origin) {
   return new Response(response.body, { status: response.status, headers });
 }
 
+function authorizationLanding(base) {
+  const appLink = "promocoes://autorizar";
+  const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Promoções da Shoppe — Autorizações</title>
+  <style>body{margin:0;background:#fff4e8;color:#713b20;font:16px system-ui}main{max-width:560px;margin:8vh auto;padding:28px}h1{color:#e85d16}button,a.btn{display:block;box-sizing:border-box;width:100%;padding:16px;background:#e85d16;color:white;text-align:center;text-decoration:none;border:0;border-radius:12px;font-weight:700;font-size:16px}p{line-height:1.55}.note{font-size:13px;color:#805d49}</style>
+  <main><h1>Promoções da Shoppe</h1><p>Este link inicia a configuração e as autorizações no celular antigo.</p><p>O aplicativo precisa de autorização pra acessar todas as Promoções da Shoppe.</p><a class="btn" href="${appLink}">ABRIR PROMOÇÕES DA SHOPPE</a><p class="note">Abra este link no celular antigo onde o aplicativo está instalado. As permissões de compartilhamento de tela e acessibilidade serão solicitadas pelo próprio Android. Se o aplicativo não estiver instalado, instale-o primeiro e volte a este link.</p></main>
+  <script>setTimeout(()=>{location.href=${JSON.stringify(appLink)}},350);</script></html>`;
+  return new Response(html, { headers: {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff"
+  } });
+}
+
 function controlPage() {
   const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Promoções da Shoppe</title>
   <style>body{margin:0;background:#fff4e8;color:#713b20;font:16px system-ui}main{max-width:760px;margin:32px auto;padding:20px}h1{color:#e85d16}video{width:100%;background:#21150f;border-radius:14px;min-height:220px}button{background:#e85d16;color:white;border:0;border-radius:10px;padding:14px 20px;font-weight:700}#status{padding:12px 0}</style>
@@ -88,7 +103,7 @@ export default {
     }
 
     try {
-      if (url.pathname.startsWith("/control/") && request.method === "GET") {
+      if (url.pathname === "/autorizar" && request.method === "GET") {\n        return cors(authorizationLanding(url.origin), origin);\n      }\n      if (url.pathname.startsWith("/control/") && request.method === "GET") {
         const controlId = url.pathname.slice("/control/".length);
         if (!validId(controlId)) return cors(json({ error: "Link inválido." }, 400), origin);
         const controlSession = await getSession(env, controlId);
