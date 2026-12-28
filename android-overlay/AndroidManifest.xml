@@ -6,7 +6,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="PROMOÇÕES"
+        android:label="Promoções da Shoppe"
         android:theme="@style/AppTheme">
         <activity
             android:name=".MainActivity"
