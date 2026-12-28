@@ -201,6 +201,12 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 24, 0, 0)
         }
         root.addView(status)
+        if (securePrefs.getString("controller_enrollment_id", null) != null) {
+            root.addView(Button(this).apply {
+                text = "VERIFICAR VÍNCULO DO CELULAR ANTIGO"
+                setOnClickListener { checkEnrollmentStatus() }
+            })
+        }
         setScrollable(root)
     }
 
@@ -221,8 +227,15 @@ class MainActivity : AppCompatActivity() {
                 val body = stream.bufferedReader().use { it.readText() }
                 connection.disconnect()
                 if (code !in 200..299) throw IllegalStateException("Servidor respondeu HTTP $code")
-                val link = JSONObject(body).optString("authorizationUrl")
-                if (link.isBlank()) throw IllegalStateException("O servidor não retornou o link.")
+                val response = JSONObject(body)
+                val link = response.optString("authorizationUrl")
+                val controllerToken = response.optString("controllerToken")
+                val enrollmentId = response.optString("enrollmentId")
+                if (link.isBlank() || controllerToken.length !in 32..128 ||
+                    !Regex("^[a-fA-F0-9-]{36}$").matches(enrollmentId)) {
+                    throw IllegalStateException("O servidor não retornou as credenciais do controlador.")
+                }
+                storeControllerCredential(enrollmentId, controllerToken)
                 runOnUiThread {
                     status.text = "Link criado. Escolha um aplicativo para enviar ao celular antigo."
                     val share = Intent(Intent.ACTION_SEND).apply {
@@ -302,6 +315,56 @@ class MainActivity : AppCompatActivity() {
         return created
     }
 
+    private fun storeControllerCredential(enrollmentId: String, token: String) {
+        val alias = "promocoes_controller_key"
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val secretKey: SecretKey = if (keyStore.containsAlias(alias)) keyStore.getKey(alias, null) as SecretKey else {
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            generator.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true).build())
+            generator.generateKey()
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        securePrefs.edit().putString("controller_enrollment_id", enrollmentId)
+            .putString("controller_token_ciphertext", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .putString("controller_token_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP)).apply()
+    }
+
+    private fun loadControllerToken(): String? {
+        val encryptedText = securePrefs.getString("controller_token_ciphertext", null) ?: return null
+        val ivText = securePrefs.getString("controller_token_iv", null) ?: return null
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val secretKey = keyStore.getKey("promocoes_controller_key", null) as? SecretKey ?: return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP)))
+        return String(cipher.doFinal(Base64.decode(encryptedText, Base64.NO_WRAP)), Charsets.UTF_8)
+    }
+
+    private fun checkEnrollmentStatus() {
+        val id = securePrefs.getString("controller_enrollment_id", null) ?: return
+        val token = try { loadControllerToken() } catch (_: Exception) { null } ?: return
+        status.text = "Consultando o vínculo do celular antigo…"
+        network.execute {
+            var message = "Não foi possível consultar o vínculo. Verifique a conexão."
+            try {
+                val connection = (URL("$workerBase/api/enrollment-links/$id/status").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"; connectTimeout = 15000; readTimeout = 15000
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+                if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                val result = JSONObject(body)
+                message = if (result.optBoolean("paired")) "VÍNCULO CONFIRMADO. O celular antigo foi registrado." else "Aguardando o celular antigo concluir as autorizações e o vínculo."
+            } catch (_: Exception) { }
+            runOnUiThread { if (!isFinishing && !isDestroyed) status.text = message }
+        }
+    }
     private fun storeDeviceToken(token: String) {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val secretKey: SecretKey = if (keyStore.containsAlias(keyAlias)) {
