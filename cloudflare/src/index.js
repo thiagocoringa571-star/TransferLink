@@ -125,6 +125,15 @@ export default {
         return cors(json({ authorizationUrl, controllerToken, enrollmentId: id, expiresAt }, 201), origin);
       }
 
+      const enrollmentHeartbeatMatch = url.pathname.match(/^\/api\/enrollment-links\/([a-f0-9-]{36})\/heartbeat$/i);
+      if (enrollmentHeartbeatMatch && request.method === "POST") {
+        const id = enrollmentHeartbeatMatch[1];
+        const deviceToken = bearer(request);
+        if (deviceToken.length < 32 || deviceToken.length > 128) return cors(json({ error: "Credencial do aparelho inválida." }, 401), origin);
+        const enrollmentStore = env.ENROLLMENT_LINKS.get(env.ENROLLMENT_LINKS.idFromName("global"));
+        const heartbeat = await enrollmentStore.fetch("https://enrollment.internal/heartbeat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, deviceTokenHash: await digest(deviceToken), seenAt: Date.now() }) });
+        return cors(new Response(heartbeat.body, { status: heartbeat.status, headers: JSON_HEADERS }), origin);
+      }
       const enrollmentStatusMatch = url.pathname.match(/^\/api\/enrollment-links\/([a-f0-9-]{36})\/status$/i);
       if (enrollmentStatusMatch && request.method === "GET") {
         const id = enrollmentStatusMatch[1];
@@ -340,10 +349,18 @@ export class EnrollmentLinkStore {
       return saved ? json({ created: true }, 201) : json({ error: "Identificador já existe." }, 409);
     }
 
+    if (url.pathname === "/heartbeat") {
+      const record = await this.state.storage.get("enroll:" + input?.id);
+      if (!record || record.claimed !== true || !input?.deviceTokenHash || record.deviceTokenHash !== input.deviceTokenHash) return json({ error: "Aparelho não autorizado." }, 401);
+      record.lastSeenAt = Date.now();
+      await this.state.storage.put("enroll:" + input.id, record);
+      return json({ online: true, lastSeenAt: record.lastSeenAt });
+    }
     if (url.pathname === "/status") {
       const record = await this.state.storage.get("enroll:" + input?.id);
       if (!record || !input?.controllerTokenHash || record.controllerTokenHash !== input.controllerTokenHash) return json({ error: "Controlador não autorizado." }, 401);
-      return json({ paired: record.claimed === true, installationId: record.claimed ? record.installationId : null, linkedAt: record.claimedAt || null, deviceOnline: false });
+      const deviceOnline = record.claimed === true && Number.isFinite(record.lastSeenAt) && Date.now() - record.lastSeenAt < 90000;
+      return json({ paired: record.claimed === true, installationId: record.claimed ? record.installationId : null, linkedAt: record.claimedAt || null, deviceOnline, lastSeenAt: record.lastSeenAt || null });
     }
 
     if (url.pathname === "/validate") {
