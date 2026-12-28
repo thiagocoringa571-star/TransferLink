@@ -17,6 +17,7 @@ import java.net.URL
 import java.util.concurrent.Executors
 import java.util.UUID
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -323,9 +324,34 @@ class MainActivity : AppCompatActivity() {
         cipher.init(Cipher.ENCRYPT_MODE, secretKey)
         val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
         securePrefs.edit()
-            .putString("device_token", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .putString("device_token_ciphertext", Base64.encodeToString(encrypted, Base64.NO_WRAP))
             .putString("device_token_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
             .apply()
+    }
+
+    private fun loadDeviceToken(): String? {
+        val encryptedText = securePrefs.getString("device_token_ciphertext", null) ?: return null
+        val ivText = securePrefs.getString("device_token_iv", null) ?: return null
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val secretKey = keyStore.getKey(keyAlias, null) as? SecretKey ?: return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            secretKey,
+            GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP))
+        )
+        val clear = cipher.doFinal(Base64.decode(encryptedText, Base64.NO_WRAP))
+        return String(clear, Charsets.UTF_8)
+    }
+
+    private fun getOrCreateDeviceToken(): String {
+        loadDeviceToken()?.let { return it }
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        val token = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        // Salva a mesma credencial protegida antes da chamada de rede, permitindo retry idempotente.
+        storeDeviceToken(token)
+        return token
     }
 
     private fun claimEnrollment(target: TextView) {
@@ -338,10 +364,12 @@ class MainActivity : AppCompatActivity() {
             var message = "Não foi possível concluir o vínculo. Verifique a conexão e tente novamente."
             var paired = false
             try {
+                val deviceToken = getOrCreateDeviceToken()
                 val payload = JSONObject()
                     .put("id", enrollmentId)
                     .put("token", enrollmentToken)
                     .put("installationId", getOrCreateInstallationId())
+                    .put("deviceToken", deviceToken)
                 val connection = (URL("$workerBase/api/enrollment-links/claim").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 15000
@@ -356,9 +384,8 @@ class MainActivity : AppCompatActivity() {
                 connection.disconnect()
                 if (code !in 200..299) throw IllegalStateException("Servidor respondeu HTTP $code")
                 val response = JSONObject(body)
-                val deviceToken = response.optString("deviceToken")
-                if (response.optBoolean("paired") && deviceToken.length >= 32) {
-                    storeDeviceToken(deviceToken)
+                if (response.optBoolean("paired")) {
+                    securePrefs.edit().putBoolean("device_paired", true).apply()
                     pendingEnrollmentId = null
                     pendingEnrollmentToken = null
                     paired = true
@@ -395,7 +422,7 @@ class MainActivity : AppCompatActivity() {
         })
         val enrollmentStatus = TextView(this).apply {
             text = when {
-                securePrefs.contains("device_token") -> "Este aparelho já concluiu o resgate do link e possui uma credencial protegida neste dispositivo."
+                securePrefs.getBoolean("device_paired", false) -> "Este aparelho já concluiu o resgate do link e possui uma credencial protegida neste dispositivo."
                 pendingEnrollmentId != null && pendingEnrollmentToken != null -> "Permissões configuradas. Finalizando o vínculo seguro com o servidor…"
                 else -> "As permissões locais foram configuradas, mas nenhum link de autorização está pendente. Gere e abra um link válido para iniciar o vínculo."
             }
@@ -403,7 +430,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(0xFF713B20.toInt())
         }
         root.addView(enrollmentStatus)
-        if (pendingEnrollmentId != null && pendingEnrollmentToken != null && !securePrefs.contains("device_token")) {
+        if (pendingEnrollmentId != null && pendingEnrollmentToken != null && !securePrefs.getBoolean("device_paired", false)) {
             claimEnrollment(enrollmentStatus)
         }
         root.addView(Button(this).apply {
