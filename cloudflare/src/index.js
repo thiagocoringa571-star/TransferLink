@@ -99,8 +99,12 @@ function controlPage(iceServers) {
     pc.ontrack=e=>{video.srcObject=e.streams[0];status.textContent='Tela conectada.';};
     pc.onconnectionstatechange=()=>{status.textContent='Conexão: '+pc.connectionState;};
     pc.onicecandidate=async e=>{if(e.candidate) await api('ice/receiver','POST',e.candidate.toJSON());};
-    document.getElementById('close').onclick=async()=>{await fetch(base+'/api/sessions/'+id+'/finish',{method:'POST',headers});pc.close();video.srcObject=null;status.textContent='Acesso encerrado.';};
     let offerSet=false, seen=0, stopped=false;
+    document.getElementById('close').onclick=async()=>{
+      stopped=true;
+      try{await fetch(base+'/api/sessions/'+id+'/finish',{method:'POST',headers});}catch(_){}
+      pc.close();video.srcObject=null;status.textContent='Acesso encerrado.';
+    };
     while(!stopped){
       try{
         if(!offerSet){const r=await api('offer');if(r.ok){const d=(await r.json()).description;if(d){await pc.setRemoteDescription(d);const a=await pc.createAnswer();await pc.setLocalDescription(a);const saved=await api('answer','POST',pc.localDescription);if(saved.ok){offerSet=true;status.textContent='Negociando conexão segura…';}}}}
@@ -382,8 +386,13 @@ export default {
       if (action === "finish" && request.method === "POST") {
         if (!(await authorized(request, session, "receiver"))) return cors(json({ error: "Acesso não autorizado." }, 401), origin);
         await Promise.all(session.files.map(file => env.TRANSFERS.delete(id + "/" + file.id)));
+        const pendingKey = "pending:" + session.enrollmentId;
+        if (await env.SESSIONS.get(pendingKey) === id) await env.SESSIONS.delete(pendingKey);
         await env.SESSIONS.delete("s:" + id);
-        return cors(json({ deleted: true }), origin);
+        for (const channel of ["offer", "answer", "ice:sender", "ice:receiver"]) {
+          await env.SESSIONS.delete("sig:" + id + ":" + channel);
+        }
+        return cors(json({ deleted: true, ended: true }), origin);
       }
       return cors(json({ error: "Método não permitido." }, 405), origin);
     } catch (_) {
