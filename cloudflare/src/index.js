@@ -75,6 +75,48 @@ export default {
         }, 201), origin);
       }
 
+      // WebRTC signaling endpoints. Each operation is authorized for its publishing/reading peer.
+      const signalMatch = url.pathname.match(/^\\/api\\/sessions\\/([a-f0-9-]{36})\\/signal\\/(offer|answer|ice\\/sender|ice\\/receiver)$/i);
+      if (signalMatch) {
+        const [, signalId, channel] = signalMatch;
+        const signalSession = await getSession(env, signalId);
+        if (!signalSession) return cors(json({ error: "Sessão inexistente ou expirada." }, 410), origin);
+        const publisherRole = channel === "offer" || channel === "ice/sender" ? "sender" : "receiver";
+        const readerRole = publisherRole === "sender" ? "receiver" : "sender";
+        const key = "sig:" + signalId + ":" + channel.replace("/", ":");
+        const ttl = Math.max(60, Math.floor((signalSession.expiresAt - Date.now()) / 1000));
+        if (channel === "offer" || channel === "answer") {
+          const role = request.method === "POST" ? publisherRole : readerRole;
+          if (!["POST", "GET"].includes(request.method) || !(await authorized(request, signalSession, role))) return cors(json({ error: "Acesso não autorizado." }, 401), origin);
+          if (request.method === "POST") {
+            const raw = await request.text();
+            if (raw.length > 256 * 1024) return cors(json({ error: "Descrição SDP excede 256 KB." }, 413), origin);
+            let description;
+            try { description = JSON.parse(raw); } catch { return cors(json({ error: "JSON inválido." }, 400), origin); }
+            if (!description || description.type !== channel || typeof description.sdp !== "string") return cors(json({ error: "Descrição SDP inválida." }, 400), origin);
+            await env.SESSIONS.put(key, JSON.stringify(description), { expirationTtl: ttl });
+            return cors(json({ saved: true }), origin);
+          }
+          const value = await env.SESSIONS.get(key);
+          return cors(json({ description: value ? JSON.parse(value) : null }), origin);
+        }
+        const role = request.method === "POST" ? publisherRole : readerRole;
+        if (!["POST", "GET"].includes(request.method) || !(await authorized(request, signalSession, role))) return cors(json({ error: "Acesso não autorizado." }, 401), origin);
+        if (request.method === "POST") {
+          const raw = await request.text();
+          if (raw.length > 64 * 1024) return cors(json({ error: "Candidato ICE excede 64 KB." }, 413), origin);
+          let candidate;
+          try { candidate = JSON.parse(raw); } catch { return cors(json({ error: "JSON inválido." }, 400), origin); }
+          if (!candidate || typeof candidate.candidate !== "string" || candidate.candidate.length > 4096) return cors(json({ error: "Candidato ICE inválido." }, 400), origin);
+          const list = JSON.parse(await env.SESSIONS.get(key) || "[]");
+          if (list.length >= 128) return cors(json({ error: "Limite de candidatos ICE atingido." }, 413), origin);
+          list.push(candidate);
+          await env.SESSIONS.put(key, JSON.stringify(list), { expirationTtl: ttl });
+          return cors(json({ accepted: true, count: list.length }), origin);
+        }
+        const value = await env.SESSIONS.get(key);
+        return cors(json({ candidates: value ? JSON.parse(value) : [] }), origin);
+      }
       const match = url.pathname.match(/^\/api\/sessions\/([a-f0-9-]{36})(?:\/(upload|status|download\/([a-f0-9-]{36})|finish))?$/i);
       if (!match) return cors(json({ error: "Rota não encontrada." }, 404), origin);
       const [, id, action, fileId] = match;
