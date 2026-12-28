@@ -111,7 +111,7 @@ export default {
       if (url.pathname === "/api/enrollment-links" && request.method === "POST") {
         const id = crypto.randomUUID();
         const token = randomToken();
-        const expiresAt = Date.now() + 10 * 60 * 1000;
+        const expiresAt = Date.now() + 2 * 60 * 60 * 1000;
         const enrollmentStore = env.ENROLLMENT_LINKS.get(env.ENROLLMENT_LINKS.idFromName("global"));
         const created = await enrollmentStore.fetch("https://enrollment.internal/create", {
           method: "POST",
@@ -312,7 +312,7 @@ export class EnrollmentLinkStore {
     if (url.pathname === "/create") {
       if (!validId(input?.id) || typeof input?.tokenHash !== "string" ||
           !/^[a-f0-9]{64}$/.test(input.tokenHash) || !Number.isFinite(input.expiresAt) ||
-          input.expiresAt <= Date.now() || input.expiresAt > Date.now() + 11 * 60 * 1000) {
+          input.expiresAt <= Date.now() || input.expiresAt > Date.now() + 2 * 60 * 60 * 1000 + 60 * 1000) {
         return json({ error: "Dados de criação inválidos." }, 400);
       }
       const record = { tokenHash: input.tokenHash, createdAt: input.createdAt, expiresAt: input.expiresAt, claimed: false };
