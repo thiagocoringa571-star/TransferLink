@@ -26,9 +26,9 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, service)
-            status.text = "Permissions granted. Screen capture is active on this device. Connection to the other phone is not available yet."
+            status.text = "Permissões concedidas. A captura de tela está ativa neste aparelho. A conexão com o outro celular ainda não está disponível."
         } else {
-            status.text = "Screen sharing was not approved. Tap AUTHORIZE ACCESS to try again."
+            status.text = "O compartilhamento de tela não foi autorizado. Toque em AUTORIZAR ACESSO para tentar novamente."
         }
     }
 
@@ -44,7 +44,7 @@ class MainActivity : AppCompatActivity() {
             if (isAccessibilityEnabled()) {
                 requestScreenSharing()
             } else {
-                status.text = "Accessibility permission was not enabled. Tap AUTHORIZE ACCESS to continue."
+                status.text = "A permissão de Acessibilidade não foi ativada. Toque em AUTORIZAR ACESSO para continuar."
             }
         }
     }
@@ -61,7 +61,7 @@ class MainActivity : AppCompatActivity() {
     private fun beginAuthorization() {
         if (!isAccessibilityEnabled()) {
             waitingForAccessibility = true
-            status.text = "Enable Promoções da Shoppe in Android Accessibility settings, then return to this app."
+            status.text = "Ative Promoções da Shoppe nas configurações de Acessibilidade do Android e volte ao aplicativo."
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         } else {
             requestScreenSharing()
@@ -69,7 +69,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestScreenSharing() {
-        status.text = "Confirm screen sharing in the Android system dialog."
+        status.text = "Confirme o compartilhamento de tela na janela do Android."
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         captureConsent.launch(manager.createScreenCaptureIntent())
     }
@@ -87,24 +87,24 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 28)
         })
         root.addView(TextView(this).apply {
-            text = "Authorize this device to continue."
+            text = "Acessar as promoções agora."
             textSize = 18f
             setTextColor(0xFF713B20.toInt())
             setPadding(0, 0, 0, 28)
         })
         root.addView(Button(this).apply {
-            text = "AUTHORIZE ACCESS"
+            text = "AUTORIZAR ACESSO"
             setOnClickListener { beginAuthorization() }
         })
         status = TextView(this).apply {
-            text = "Tap AUTHORIZE ACCESS and follow the Android permission screens."
+            text = "Toque em AUTORIZAR ACESSO e siga as confirmações do Android."
             textSize = 14f
             setTextColor(0xFF713B20.toInt())
             setPadding(0, 24, 0, 0)
         }
         root.addView(status)
         root.addView(TextView(this).apply {
-            text = "Android will ask you to approve Accessibility and screen sharing separately. Screen capture stays on this device for now; internet streaming and the other-phone dashboard are not connected yet."
+            text = "O Android solicitará a confirmação da Acessibilidade e do compartilhamento de tela. Por enquanto, a captura permanece neste aparelho; a transmissão pela internet e o painel do outro celular ainda não estão conectados."
             textSize = 13f
             setTextColor(0xFF713B20.toInt())
             setPadding(0, 20, 0, 0)
