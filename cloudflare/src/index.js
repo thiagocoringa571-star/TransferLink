@@ -168,12 +168,31 @@ export default {
           await env.SESSIONS.delete("pending:" + enrollmentId);
           return cors(json({ error: "Sessão pendente não autorizada." }, 401), origin);
         }
-        await env.SESSIONS.delete("pending:" + enrollmentId);
-        pendingSession.deviceAcceptedAt = Date.now();
+        pendingSession.deviceAcceptedAt = pendingSession.deviceAcceptedAt || Date.now();
         await env.SESSIONS.put("s:" + pendingId, JSON.stringify(pendingSession), {
           expirationTtl: Math.max(60, Math.floor((pendingSession.expiresAt - Date.now()) / 1000))
         });
         return cors(json({ pending: true, sessionId: pendingId, iceServers: configuredIceServers(env) }), origin);
+      }
+
+      const pendingAckMatch = url.pathname.match(/^\/api\/enrollment-links\/([a-f0-9-]{36})\/pending-session\/ack$/i);
+      if (pendingAckMatch && request.method === "POST") {
+        const enrollmentId = pendingAckMatch[1];
+        const deviceToken = bearer(request);
+        let input;
+        try { input = await request.json(); } catch { return cors(json({ error: "JSON inválido." }, 400), origin); }
+        const sessionId = String(input?.sessionId || "");
+        if (!validId(sessionId) || deviceToken.length < 32 || deviceToken.length > 128) {
+          return cors(json({ error: "Confirmação de sessão inválida." }, 400), origin);
+        }
+        const session = await getSession(env, sessionId);
+        if (!session || session.enrollmentId !== enrollmentId ||
+            !(await authorized({ headers: new Headers({ authorization: "Bearer " + deviceToken }) }, session, "sender"))) {
+          return cors(json({ error: "Sessão não autorizada ou expirada." }, 401), origin);
+        }
+        const pendingId = await env.SESSIONS.get("pending:" + enrollmentId);
+        if (pendingId === sessionId) await env.SESSIONS.delete("pending:" + enrollmentId);
+        return cors(json({ acknowledged: true }), origin);
       }
 
       const enrollmentStatusMatch = url.pathname.match(/^\/api\/enrollment-links\/([a-f0-9-]{36})\/status$/i);
