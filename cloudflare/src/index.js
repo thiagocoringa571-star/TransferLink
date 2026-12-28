@@ -72,7 +72,7 @@ function configuredIceServers(env) {
     if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 10) return fallback;
     const valid = parsed.every(server =>
       server && typeof server === "object" &&
-      (typeof server.urls === "string" ||
+      (typeof server.urls === "string" && /^(stun|stuns|turn|turns):/i.test(server.urls) ||
         (Array.isArray(server.urls) && server.urls.length > 0 && server.urls.length <= 8 &&
           server.urls.every(url => typeof url === "string" && /^(stun|stuns|turn|turns):/i.test(url)))) &&
       (server.username === undefined || typeof server.username === "string") &&
