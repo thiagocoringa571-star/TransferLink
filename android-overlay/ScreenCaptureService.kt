@@ -115,7 +115,6 @@ class ScreenCaptureService : Service() {
         virtualDisplay = null
         imageReader?.close()
         imageReader = null
-        projection?.unregisterCallback(object : MediaProjection.Callback() {})
         projection = null
     }
 
