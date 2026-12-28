@@ -209,6 +209,18 @@ class ScreenCaptureService : Service() {
             }
             val pc = peerFactory?.createPeerConnection(config, observer) ?: throw IllegalStateException("Não foi possível criar a conexão WebRTC.")
             peerConnection = pc
+            signalingNetwork.execute {
+                try {
+                    val enrollmentId = getSharedPreferences("promocoes_secure_state", MODE_PRIVATE).getString("device_enrollment_id", "") ?: ""
+                    val ack = (URL("$workerBase/api/enrollment-links/$enrollmentId/pending-session/ack").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"; connectTimeout = 8000; readTimeout = 8000; doOutput = true
+                        setRequestProperty("Authorization", "Bearer $token"); setRequestProperty("Content-Type", "application/json")
+                    }
+                    ack.outputStream.use { it.write(JSONObject().put("sessionId", sessionId).toString().toByteArray(Charsets.UTF_8)) }
+                    ack.responseCode
+                    ack.disconnect()
+                } catch (_: Exception) { }
+            }
             pc.addTrack(screenTrack, listOf("promocoes-screen-stream"))
             pc.createOffer(object : SdpObserver {
                 override fun onCreateSuccess(description: SessionDescription?) {
@@ -259,6 +271,10 @@ class ScreenCaptureService : Service() {
                 val answerCode = answerConnection.responseCode
                 val answerBody = (if (answerCode in 200..299) answerConnection.inputStream else answerConnection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
                 answerConnection.disconnect()
+                if (answerCode == 410) {
+                    signalingHandler.post { endPeerSessionAndResume() }
+                    return@execute
+                }
                 val answer = if (answerCode in 200..299) JSONObject(answerBody).optJSONObject("description") else null
                 if (answer != null && pc.remoteDescription == null) {
                     pc.setRemoteDescription(object : SdpObserver {
@@ -286,6 +302,18 @@ class ScreenCaptureService : Service() {
                 }
             } catch (_: Exception) { }
         }
+    }
+
+    private fun endPeerSessionAndResume() {
+        signalingHandler.removeCallbacks(answerTask)
+        try { peerConnection?.close() } catch (_: Exception) { }
+        try { peerConnection?.dispose() } catch (_: Exception) { }
+        peerConnection = null
+        activeSessionId = null
+        signalingStarted = false
+        remoteIceSeen = 0
+        signalingHandler.removeCallbacks(pendingTask)
+        signalingHandler.post(pendingTask)
     }
 
     /**
