@@ -12,6 +12,10 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+import org.json.JSONObject
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -19,6 +23,8 @@ import androidx.core.content.ContextCompat
 class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private var waitingForAccessibility = false
+    private val network = Executors.newSingleThreadExecutor()
+    private val workerBase = "https://transferlink-relay.promocoesshoppbr.workers.dev"
 
     private val captureConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
@@ -125,19 +131,52 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun home() {
-        val root = baseScreen("Promoções da Shoppe")
+        val root = baseScreen("Promoções da Shoppe", "Conecte seu celular antigo com uma autorização inicial.")
         root.addView(Button(this).apply {
-            text = "ACESSAR AS PROMOÇÕES AGORA"
-            setOnClickListener { beginAuthorization() }
+            text = "GERAR LINK DE AUTORIZAÇÃO"
+            setOnClickListener { generateAuthorizationLink() }
         })
         status = TextView(this).apply {
-            text = "Toque em ACESSAR AS PROMOÇÕES AGORA para iniciar as autorizações."
-            textSize = 14f
+            text = "Gere um link e envie ao celular antigo. A configuração e as permissões serão confirmadas naquele aparelho."
+            textSize = 15f
             setTextColor(0xFF713B20.toInt())
             setPadding(0, 24, 0, 0)
         }
         root.addView(status)
         setScrollable(root)
+    }
+
+    private fun generateAuthorizationLink() {
+        status.text = "Gerando link de autorização…"
+        network.execute {
+            try {
+                val connection = (URL("$"+"workerBase/api/enrollment-links").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15000
+                    readTimeout = 15000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                connection.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream.bufferedReader().use { it.readText() }
+                connection.disconnect()
+                if (code !in 200..299) throw IllegalStateException("Servidor respondeu HTTP $code")
+                val link = JSONObject(body).optString("authorizationUrl")
+                if (link.isBlank()) throw IllegalStateException("O servidor não retornou o link.")
+                runOnUiThread {
+                    status.text = "Link criado. Escolha um aplicativo para enviar ao celular antigo."
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, link)
+                    }
+                    startActivity(Intent.createChooser(share, "Enviar link de autorização"))
+                }
+            } catch (error: Exception) {
+                runOnUiThread { status.text = "Não foi possível gerar o link. Verifique a conexão e se o serviço está atualizado." }
+            }
+        }
     }
 
     private fun showScreenExplanation(message: String? = null) {
