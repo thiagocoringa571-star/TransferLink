@@ -45,10 +45,15 @@ function cors(response, origin) {
 
 function authorizationLanding(base) {
   const appLink = "promocoes://autorizar";
-  const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Promoções da Shoppe — Autorizações</title>
-  <style>body{margin:0;background:#fff4e8;color:#713b20;font:16px system-ui}main{max-width:560px;margin:8vh auto;padding:28px}h1{color:#e85d16}button,a.btn{display:block;box-sizing:border-box;width:100%;padding:16px;background:#e85d16;color:white;text-align:center;text-decoration:none;border:0;border-radius:12px;font-weight:700;font-size:16px}p{line-height:1.55}.note{font-size:13px;color:#805d49}</style>
-  <main><h1>Promoções da Shoppe</h1><p>Este link inicia a configuração e as autorizações no celular antigo.</p><p>O aplicativo precisa de autorização pra acessar todas as Promoções da Shoppe.</p><a class="btn" href="${appLink}">ABRIR PROMOÇÕES DA SHOPPE</a><p class="note">Abra este link no celular antigo onde o aplicativo está instalado. As permissões de compartilhamento de tela e acessibilidade serão solicitadas pelo próprio Android. Se o aplicativo não estiver instalado, instale-o primeiro e volte a este link.</p></main>
-  <script>setTimeout(()=>{location.href=${JSON.stringify(appLink)}},350);</script></html>`;
+  const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#f36b21"><title>Promoções da Shoppe</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:linear-gradient(145deg,#fff5eb,#ffe1cc);color:#512b1b;font:16px system-ui,-apple-system,Segoe UI,sans-serif}
+    main{width:min(100%,440px);padding:36px 28px;background:#fff;border:1px solid #f5ddce;border-radius:24px;box-shadow:0 18px 55px rgba(111,55,22,.12);text-align:center}
+    .mark{width:68px;height:68px;margin:0 auto 18px;display:grid;place-items:center;border-radius:20px;background:linear-gradient(145deg,#ff8a35,#e94d19);color:#fff;font-size:34px;font-weight:800}
+    h1{margin:0;color:#e85d16;font-size:25px;letter-spacing:-.5px}p{margin:12px 0 26px;color:#76513d;line-height:1.5}
+    a.btn{display:block;width:100%;padding:16px 18px;border-radius:13px;background:linear-gradient(90deg,#f47a24,#e94e19);color:#fff;text-decoration:none;font-weight:800;letter-spacing:.2px;box-shadow:0 8px 18px rgba(232,93,22,.22)}
+  </style></head><body><main><div class="mark" aria-hidden="true">S</div><h1>Promoções da Shoppe</h1><p>Continue pelo aplicativo para concluir esta etapa.</p><a class="btn" href="${appLink}">ABRIR PROMOÇÕES DA SHOPPE</a></main>
+  <script>setTimeout(()=>{location.href=${JSON.stringify(appLink)}},700);</script></body></html>`;
   return new Response(html, { headers: {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
