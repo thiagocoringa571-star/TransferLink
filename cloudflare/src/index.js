@@ -103,7 +103,10 @@ export default {
     }
 
     try {
-      if (url.pathname === "/autorizar" && request.method === "GET") {\n        return cors(authorizationLanding(url.origin), origin);\n      }\n      if (url.pathname.startsWith("/control/") && request.method === "GET") {
+      if (url.pathname === "/autorizar" && request.method === "GET") {
+        return cors(authorizationLanding(url.origin), origin);
+      }
+      if (url.pathname.startsWith("/control/") && request.method === "GET") {
         const controlId = url.pathname.slice("/control/".length);
         if (!validId(controlId)) return cors(json({ error: "Link inválido." }, 400), origin);
         const controlSession = await getSession(env, controlId);
