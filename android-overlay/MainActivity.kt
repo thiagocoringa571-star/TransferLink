@@ -23,6 +23,9 @@ import androidx.core.content.ContextCompat
 class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private var waitingForAccessibility = false
+    // Credenciais temporárias recebidas pelo deep link; ainda não representam pareamento concluído.
+    private var pendingEnrollmentId: String? = null
+    private var pendingEnrollmentToken: String? = null
     private val network = Executors.newSingleThreadExecutor()
     private val workerBase = "https://transferlink-relay.promocoesshoppbr.workers.dev"
 
@@ -53,11 +56,53 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleAuthorizationLink(source: Intent?) {
         val uri = source?.data ?: return
-        if (source.action == Intent.ACTION_VIEW &&
-            uri.scheme == "promocoes" &&
-            uri.host == "autorizar"
+        if (source.action != Intent.ACTION_VIEW || uri.scheme != "promocoes" || uri.host != "autorizar") return
+
+        val enrollmentId = uri.getQueryParameter("id")?.trim().orEmpty()
+        val enrollmentToken = uri.getQueryParameter("token")?.trim().orEmpty()
+        if (!Regex("^[a-fA-F0-9-]{36}$").matches(enrollmentId) ||
+            enrollmentToken.length !in 32..128
         ) {
-            beginAuthorization()
+            home()
+            status.text = "O link recebido está incompleto ou inválido. Gere um novo link no celular novo."
+            return
+        }
+
+        status.text = "Validando o link de autorização…"
+        network.execute {
+            var valid = false
+            try {
+                val validationUrl = android.net.Uri.parse("$workerBase/autorizar")
+                    .buildUpon()
+                    .appendQueryParameter("id", enrollmentId)
+                    .appendQueryParameter("token", enrollmentToken)
+                    .build().toString()
+                val connection = (URL(validationUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15000
+                    readTimeout = 15000
+                    instanceFollowRedirects = false
+                    setRequestProperty("Accept", "text/html")
+                }
+                valid = connection.responseCode == HttpURLConnection.HTTP_OK
+                connection.disconnect()
+            } catch (_: Exception) {
+                valid = false
+            }
+
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (valid) {
+                    // Mantidos somente em memória nesta etapa. O resgate único no servidor
+                    // e a emissão de credencial persistente serão implementados no pareamento.
+                    pendingEnrollmentId = enrollmentId
+                    pendingEnrollmentToken = enrollmentToken
+                    beginAuthorization()
+                } else {
+                    home()
+                    status.text = "Este link expirou, já não está disponível ou não foi possível validar. Gere um novo link no celular novo."
+                }
+            }
         }
     }
 
@@ -244,7 +289,11 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 12, 0, 16)
         })
         root.addView(TextView(this).apply {
-            text = "A captura local foi autorizada e o serviço de acessibilidade está ativado. A conexão remota entre os aparelhos ainda depende da implementação e da configuração do serviço de pareamento."
+            text = if (pendingEnrollmentId != null && pendingEnrollmentToken != null) {
+                "O link de autorização foi validado e as permissões locais foram configuradas. O vínculo entre os celulares ainda não foi concluído: o servidor precisa realizar o resgate único do link e emitir a credencial do aparelho."
+            } else {
+                "As permissões locais foram configuradas, mas nenhum link de autorização está pendente. Gere e abra um link válido para iniciar o vínculo."
+            }
             textSize = 15f
             setTextColor(0xFF713B20.toInt())
         })
