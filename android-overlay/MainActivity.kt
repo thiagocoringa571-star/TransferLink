@@ -251,7 +251,7 @@ class MainActivity : AppCompatActivity() {
         }
         val idInput = android.widget.EditText(this).apply {
             hint = "Digite o ID exibido no celular antigo"
-            singleLine = true
+            setSingleLine(true)
             inputType = android.text.InputType.TYPE_CLASS_TEXT
             setText(securePrefs.getString("last_device_id_entered", ""))
         }
