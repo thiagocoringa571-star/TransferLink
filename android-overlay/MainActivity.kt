@@ -559,7 +559,9 @@ class MainActivity : AppCompatActivity() {
                 claimingEnrollment = false
                 if (!isFinishing && !isDestroyed) {
                     target.text = message
-                    if (!paired) {
+                    if (paired) {
+                        openOfficialShopee(target)
+                    } else {
                         val retry = Button(this).apply {
                             text = "TENTAR VINCULAR NOVAMENTE"
                             setOnClickListener { claimEnrollment(target) }
@@ -569,6 +571,31 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun openOfficialShopee(statusView: TextView) {
+        // Pacote oficial da Shopee Brasil publicado na Google Play: com.shopee.br
+        val launchIntent = packageManager.getLaunchIntentForPackage("com.shopee.br")
+        if (launchIntent != null) {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+            finish()
+            return
+        }
+
+        statusView.text = "Vínculo concluído. O aplicativo oficial da Shopee não foi encontrado neste aparelho. Instale-o pela Google Play para abrir automaticamente."
+        val installButton = Button(this).apply {
+            text = "INSTALAR SHOPEE OFICIAL"
+            setOnClickListener {
+                val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.shopee.br"))
+                try {
+                    startActivity(marketIntent)
+                } catch (_: Exception) {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.shopee.br")))
+                }
+            }
+        }
+        (statusView.parent as? LinearLayout)?.addView(installButton)
     }
 
     private fun showAuthorizationComplete() {
