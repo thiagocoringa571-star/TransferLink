@@ -60,6 +60,7 @@ class ScreenCaptureService : Service() {
     private var captureWidth = 0
     private var captureHeight = 0
     private var captureStarted = false
+    private var releasingCapture = false
     private var screenTrack: VideoTrack? = null
     private var peerConnection: PeerConnection? = null
     private var activeSessionId: String? = null
@@ -474,6 +475,8 @@ class ScreenCaptureService : Service() {
     }
 
     private fun releaseCapture() {
+        if (releasingCapture) return
+        releasingCapture = true
         try { virtualDisplay?.release() } catch (_: Exception) { }
         virtualDisplay = null
         try { imageReader?.setOnImageAvailableListener(null, null) } catch (_: Exception) { }
