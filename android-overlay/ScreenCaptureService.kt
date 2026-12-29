@@ -1,6 +1,8 @@
 package com.transferlink.app
 
 import android.app.Notification
+import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -83,6 +85,13 @@ class ScreenCaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_LAUNCH_PACKAGE) {
+            val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME).orEmpty()
+            val message = launchPackageOnVirtualDisplay(packageName)
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(message))
+            return START_NOT_STICKY
+        }
+
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         val resultData = if (Build.VERSION.SDK_INT >= 33) {
             intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -166,10 +175,12 @@ class ScreenCaptureService : Service() {
             }
         }, handler)
 
-        // PUBLIC/PRESENTATION cria um display separado. AUTO_MIRROR é
-        // deliberadamente omitido para não copiar a tela física.
+        // OWN_CONTENT_ONLY é essencial em displays PUBLIC: impede que o Android
+        // faça espelhamento automático da tela física quando não há janelas próprias.
+        // AUTO_MIRROR não é habilitado.
         val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
         virtualDisplay = projection.createVirtualDisplay(
             "PromocoesDaShoppe-Virtual",
             width,
@@ -456,7 +467,47 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
+    /**
+     * Tenta abrir um aplicativo explicitamente solicitado no display virtual ativo.
+     * O Android pode bloquear aplicativos de terceiros em displays criados por MediaProjection;
+     * nesse caso a falha é informada, sem tentar contornar a política do sistema.
+     */
+    private fun launchPackageOnVirtualDisplay(packageName: String): String {
+        val display = virtualDisplay ?: return "Display virtual ainda não está ativo."
+        if (mediaProjection == null) return "A autorização de captura não está ativa."
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return "Este Android não oferece ActivityOptions.setLaunchDisplayId."
+        }
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)) {
+            return "Este aparelho não declara suporte a atividades em telas secundárias."
+        }
+        if (!packageName.matches(Regex("^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$"))) {
+            return "Identificador de aplicativo inválido."
+        }
+
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+            ?: return "O aplicativo solicitado não está instalado ou não possui tela inicial."
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        return try {
+            val displayId = display.display.displayId
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                if (!activityManager.isActivityStartAllowedOnDisplay(this, displayId, launchIntent)) {
+                    return "Android bloqueou a abertura de $packageName neste display virtual. Apps de terceiros podem ser proibidos por segurança."
+                }
+            }
+            val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+            startActivity(launchIntent, options.toBundle())
+            "Solicitação de abertura enviada para $packageName no display virtual."
+        } catch (_: SecurityException) {
+            "Android negou a abertura de $packageName no display virtual por política de segurança."
+        } catch (_: Exception) {
+            "Não foi possível abrir $packageName no display virtual neste aparelho."
+        }
+    }
+
+    private fun buildNotification(statusText: String = "PROMOÇÕES"): Notification {
         val channelId = "shoppe_screen_capture"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -469,7 +520,7 @@ class ScreenCaptureService : Service() {
         return NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle("PROMOÇÕES")
-            .setContentText("PROMOÇÕES")
+            .setContentText(statusText)
             .setOngoing(true)
             .build()
     }
@@ -518,6 +569,8 @@ class ScreenCaptureService : Service() {
     companion object {
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_RESULT_DATA = "projection_result_data"
+        const val ACTION_LAUNCH_PACKAGE = "com.transferlink.app.action.LAUNCH_ON_VIRTUAL_DISPLAY"
+        const val EXTRA_PACKAGE_NAME = "package_name"
         private const val NOTIFICATION_ID = 4107
     }
 }
