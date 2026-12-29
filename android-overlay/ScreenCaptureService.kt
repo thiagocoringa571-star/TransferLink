@@ -570,6 +570,7 @@ class ScreenCaptureService : Service() {
     companion object {
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_RESULT_DATA = "projection_result_data"
+        // Ação interna: só deve ser chamada após validação de sessão e autorização do usuário.
         const val ACTION_LAUNCH_PACKAGE = "com.transferlink.app.action.LAUNCH_ON_VIRTUAL_DISPLAY"
         const val EXTRA_PACKAGE_NAME = "package_name"
         private const val NOTIFICATION_ID = 4107
