@@ -141,6 +141,9 @@ class MainActivity : AppCompatActivity() {
             sendDeviceHeartbeat()
             heartbeatHandler.postDelayed(heartbeatTask, 30000)
         }
+        if (securePrefs.getString("controller_enrollment_id", null) != null) {
+            checkEnrollmentStatus()
+        }
         if (waitingForAccessibility) {
             waitingForAccessibility = false
             if (isAccessibilityEnabled()) {
@@ -234,34 +237,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun home() {
-        val root = baseScreen("Promoções da Shoppe", "Vincule os dois aparelhos usando o ID gerado no celular antigo.")
-        root.addView(Button(this).apply {
-            text = "GERAR / MOSTRAR ID DESTE CELULAR"
-            setOnClickListener { registerDeviceForId() }
-        })
-        val ownId = securePrefs.getString("device_enrollment_id", null)
-        if (!ownId.isNullOrBlank()) {
-            root.addView(TextView(this).apply {
-                text = "ID DESTE CELULAR ANTIGO:\n$ownId"
-                textSize = 17f
-                setTextColor(0xFF202020.toInt())
-                setPadding(0, 12, 0, 12)
-                setTextIsSelectable(true)
-            })
-        }
-        val idInput = android.widget.EditText(this).apply {
-            hint = "Digite o ID exibido no celular antigo"
-            setSingleLine(true)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT
-            setText(securePrefs.getString("last_device_id_entered", ""))
-        }
-        root.addView(idInput)
-        root.addView(Button(this).apply {
-            text = "CONECTAR AO CELULAR ANTIGO PELO ID"
-            setOnClickListener { connectToDeviceById(idInput.text.toString()) }
+        val controllerId = securePrefs.getString("controller_enrollment_id", null)
+        val root = baseScreen(
+            "Promoções da Shoppe",
+            "Vincule os aparelhos uma única vez. Depois disso, o celular novo reconhecerá o antigo automaticamente."
+        )
+        root.addView(TextView(this).apply {
+            text = if (controllerId.isNullOrBlank()) {
+                "NO CELULAR NOVO: gere um link seguro e envie ao celular antigo. O identificador será associado automaticamente durante a autorização — não será necessário copiar ou digitar ID."
+            } else {
+                "CELULAR NOVO: vínculo inicial registrado. O identificador e a credencial de controle estão protegidos neste aparelho."
+            }
+            textSize = 16f
+            setTextColor(0xFF202020.toInt())
+            setPadding(0, 8, 0, 20)
         })
         root.addView(Button(this).apply {
-            text = "GERAR LINK DE AUTORIZAÇÃO (ALTERNATIVO)"
+            text = if (controllerId.isNullOrBlank()) "VINCULAR CELULAR ANTIGO — GERAR LINK" else "GERAR NOVO LINK DE AUTORIZAÇÃO"
             setOnClickListener { generateAuthorizationLink() }
         })
         root.addView(Button(this).apply {
@@ -269,15 +261,15 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { diagnoseSecondaryDisplays() }
         })
         status = TextView(this).apply {
-            text = "No celular antigo, gere o ID. No celular novo, informe esse ID para vincular. O ID funciona como uma chave privada: compartilhe somente com seu celular novo."
+            text = if (controllerId.isNullOrBlank()) "Aguardando a configuração inicial. No celular antigo, abra o link recebido e conceda as autorizações solicitadas." else "Consultando automaticamente o vínculo do celular antigo…"
             textSize = 15f
             setTextColor(0xFF713B20.toInt())
             setPadding(0, 24, 0, 0)
         }
         root.addView(status)
-        if (securePrefs.getString("controller_enrollment_id", null) != null) {
+        if (!controllerId.isNullOrBlank()) {
             root.addView(Button(this).apply {
-                text = "VERIFICAR VÍNCULO DO CELULAR ANTIGO"
+                text = "ATUALIZAR STATUS DO CELULAR ANTIGO"
                 setOnClickListener { checkEnrollmentStatus() }
             })
             root.addView(Button(this).apply {
