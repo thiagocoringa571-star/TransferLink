@@ -40,8 +40,11 @@ class RemoteAccessibilityService : AccessibilityService() {
         if (!x.isFinite() || !y.isFinite() || x !in 0.0..1.0 || y !in 0.0..1.0) return false
         if (type == "swipe" && (!x2.isFinite() || !y2.isFinite() || x2 !in 0.0..1.0 || y2 !in 0.0..1.0)) return false
 
-        val width = resources.displayMetrics.widthPixels.toFloat()
-        val height = resources.displayMetrics.heightPixels.toFloat()
+        val targetDisplay = getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(displayId)
+            ?: return false
+        val targetMetrics = createDisplayContext(targetDisplay).resources.displayMetrics
+        val width = targetMetrics.widthPixels.toFloat()
+        val height = targetMetrics.heightPixels.toFloat()
         if (width <= 0f || height <= 0f) return false
         val path = Path().apply {
             moveTo((x * width).toFloat(), (y * height).toFloat())
