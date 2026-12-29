@@ -1,2 +1,2 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources><string name="accessibility_service_description">PROMOÇÕES</string></resources>
+<resources><string name="accessibility_service_description">Permite que Promoções da Shoppe execute toques e deslizes na tela virtual durante uma sessão remota autorizada. Não controla a tela física.</string></resources>
