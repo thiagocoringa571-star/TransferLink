@@ -6,6 +6,7 @@ import android.hardware.display.DisplayManager
 import android.content.pm.PackageManager
 import android.app.ActivityManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.media.projection.MediaProjectionManager
