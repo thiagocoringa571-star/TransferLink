@@ -269,9 +269,9 @@ class MainActivity : AppCompatActivity() {
      * de terceiros em cada display secundário. Não executa gestos nem altera telas.
      */
     private fun diagnoseSecondaryDisplays() {
-        val root = baseScreen("Diagnóstico do aparelho", "SUPORTE A SEGUNDO DISPLAY")
+        val root = baseScreen("Diagnóstico do aparelho", "COMPATIBILIDADE DE APLICATIVOS EM SEGUNDO DISPLAY")
         val report = TextView(this).apply {
-            text = "Analisando os recursos disponíveis neste Android…"
+            text = "Analisando os aplicativos e os recursos deste Android…"
             textSize = 15f
             setTextColor(0xFF713B20.toInt())
             setPadding(0, 12, 0, 20)
@@ -285,48 +285,84 @@ class MainActivity : AppCompatActivity() {
 
         val lines = mutableListOf<String>()
         val supportsActivities = packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)
-        lines += "Android: \${Build.VERSION.RELEASE} (API \${Build.VERSION.SDK_INT})"
-        lines += "Fabricante/modelo: \${Build.MANUFACTURER} \${Build.MODEL}"
-        lines += "FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS: \${if (supportsActivities) "SIM" else "NÃO"}"
+        lines += "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+        lines += "Fabricante/modelo: ${Build.MANUFACTURER} ${Build.MODEL}"
+        lines += "FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS: ${if (supportsActivities) "SIM" else "NÃO"}"
+
+        // Lista dinamicamente os aplicativos que possuem ícone/atividade de inicialização.
+        // A consulta correspondente também está declarada em <queries> no Manifest.
+        val launcherQuery = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val installedLaunchers = packageManager.queryIntentActivities(launcherQuery, 0)
+            .mapNotNull { info ->
+                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                val label = info.loadLabel(packageManager)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+                pkg to label
+            }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
+
+        lines += ""
+        lines += "APLICATIVOS COM ÍCONE DE INICIALIZAÇÃO DETECTADOS: ${installedLaunchers.size}"
+        if (installedLaunchers.isEmpty()) {
+            lines += "Nenhum aplicativo com atividade de inicialização foi retornado pelo Android."
+        }
 
         val displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         val displays = displayManager.displays
-        lines += "Displays detectados: \${displays.size}"
-        for (display in displays) {
-            lines += "\nDisplay \${display.displayId}: \${display.name}"
-            lines += "Estado: \${display.state}; flags: \${display.flags}"
-            if (display.displayId == android.view.Display.DEFAULT_DISPLAY) {
-                lines += "Tela principal: SIM"
-                continue
-            }
-            lines += "Tela secundária: SIM"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                for (pkg in listOf("com.shopee.br", "com.whatsapp")) {
-                    val launch = packageManager.getLaunchIntentForPackage(pkg)
-                    if (launch == null) {
-                        lines += "\$pkg: não instalado ou sem atividade de inicialização"
-                    } else {
-                        val allowed = try {
-                            ActivityManager.isActivityStartAllowedOnDisplay(this, display.displayId, launch)
-                        } catch (error: Exception) {
-                            lines += "\$pkg: não foi possível consultar a política (\${error.javaClass.simpleName})"
-                            false
+        val secondaryDisplays = displays.filter { it.displayId != android.view.Display.DEFAULT_DISPLAY }
+        lines += ""
+        lines += "Displays detectados: ${displays.size}"
+        lines += "Displays secundários disponíveis para consulta: ${secondaryDisplays.size}"
+
+        if (secondaryDisplays.isEmpty()) {
+            lines += "STATUS DOS APPS: NÃO TESTÁVEL — não há display secundário conectado neste momento."
+        } else {
+            for (display in secondaryDisplays) {
+                lines += ""
+                lines += "DISPLAY ${display.displayId}: ${display.name}"
+                lines += "Estado: ${display.state}; flags: ${display.flags}"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    for ((pkg, label) in installedLaunchers) {
+                        val launch = packageManager.getLaunchIntentForPackage(pkg)
+                        val status = if (launch == null) {
+                            "NÃO TESTÁVEL (intent de inicialização indisponível)"
+                        } else {
+                            try {
+                                if (ActivityManager.isActivityStartAllowedOnDisplay(this, display.displayId, launch)) {
+                                    "PERMITIDO PELA CONSULTA DO ANDROID"
+                                } else {
+                                    "BLOQUEADO PELA POLÍTICA DO ANDROID"
+                                }
+                            } catch (error: Exception) {
+                                "NÃO TESTÁVEL (${error.javaClass.simpleName})"
+                            }
                         }
-                        lines += "\$pkg: \${if (allowed) "LANÇAMENTO PERMITIDO NESTE DISPLAY" else "LANÇAMENTO BLOQUEADO PELO ANDROID"}"
+                        lines += "• ${label} [${pkg}]: ${status}"
+                    }
+                } else {
+                    lines += "API anterior à 29: o Android não disponibiliza esta consulta de política."
+                    for ((pkg, label) in installedLaunchers) {
+                        lines += "• ${label} [${pkg}]: NÃO TESTÁVEL NESTA VERSÃO"
                     }
                 }
-            } else {
-                lines += "Política de lançamento de apps: API 29 ou superior necessária para consultar."
             }
         }
+
+        lines += ""
         if (!supportsActivities) {
-            lines += "\nRESULTADO: o aparelho não anuncia suporte oficial a atividades em displays secundários."
-        } else if (displays.none { it.displayId != android.view.Display.DEFAULT_DISPLAY }) {
-            lines += "\nRESULTADO: o recurso é anunciado, mas não há display secundário conectado neste momento."
+            lines += "RESULTADO: este aparelho não anuncia FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS."
+        } else if (secondaryDisplays.isEmpty()) {
+            lines += "RESULTADO: o aparelho anuncia o recurso, mas não existe display secundário disponível para testar."
         } else {
-            lines += "\nRESULTADO: consulte acima a permissão de lançamento de cada aplicativo."
+            lines += "RESULTADO: a política foi consultada para cada app com ícone de inicialização detectado e para cada display secundário disponível."
         }
-        lines += "\nIMPORTANTE: este diagnóstico não prova que apps de terceiros possam ser abertos em um display virtual privado criado por MediaProjection. O Android aplica restrições adicionais a esse cenário; a validação final exige testar no aparelho e na sessão virtual real."
+        lines += ""
+        lines += "LIMITES IMPORTANTES:"
+        lines += "• Esta lista cobre aplicativos que o Android expõe com atividade/ícone de inicialização. Não inclui necessariamente serviços, pacotes sem ícone, perfis de trabalho ou apps ocultos/restritos."
+        lines += "• A visibilidade depende das regras de Package Visibility do Android e das permissões do aplicativo."
+        lines += "• 'PERMITIDO' nesta consulta não garante que o app aceite executar em um display virtual privado criado por MediaProjection."
+        lines += "• Apps bancários, protegidos por DRM ou com políticas próprias podem bloquear displays secundários ou recursos remotos."
+        lines += "• O diagnóstico não abre aplicativos nem altera a tela física. A compatibilidade real exige teste individual na sessão virtual."
         report.text = lines.joinToString("\n")
     }
 
