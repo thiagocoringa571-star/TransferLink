@@ -70,6 +70,7 @@ class ScreenCaptureService : Service() {
     private var signalingStarted = false
     private var remoteIceSeen = 0
     private var commandPollInFlight = false
+    private val inFlightCommandIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val signalingHandler = Handler(Looper.getMainLooper())
     private val signalingNetwork = Executors.newSingleThreadExecutor()
     private val pendingTask = object : Runnable { override fun run() { pollPendingSession(); if (activeSessionId == null) signalingHandler.postDelayed(this, 3000) } }
@@ -450,6 +451,7 @@ class ScreenCaptureService : Service() {
                 val command = commands.optJSONObject(i) ?: continue
                 val commandId = command.optString("id")
                 if (!commandId.matches(Regex("^[a-fA-F0-9-]{36}$"))) continue
+                if (!inFlightCommandIds.add(commandId)) continue
                 val type = command.optString("type")
                 val accepted = when (type) {
                     "tap", "swipe" -> RemoteAccessibilityService.dispatchRemoteGesture(
@@ -460,13 +462,22 @@ class ScreenCaptureService : Service() {
                         x2 = command.optDouble("x2", -1.0),
                         y2 = command.optDouble("y2", -1.0),
                         durationMs = command.optInt("durationMs", 350)
-                    ) {
-                        // Só confirma a fila depois que o Android concluir o gesto.
-                        signalingNetwork.execute { acknowledgeControlCommand(sessionId, token, commandId) }
+                    ) { completed ->
+                        signalingNetwork.execute {
+                            try {
+                                // Só confirma a fila depois que o Android concluir o gesto.
+                                if (completed) acknowledgeControlCommand(sessionId, token, commandId)
+                            } finally {
+                                inFlightCommandIds.remove(commandId)
+                            }
+                        }
                     }
                     else -> false
                 }
-                if (!accepted) break
+                if (!accepted) {
+                    inFlightCommandIds.remove(commandId)
+                    break
+                }
             }
         } catch (_: Exception) {
             // Mantém comandos não executados na fila para uma nova tentativa.
