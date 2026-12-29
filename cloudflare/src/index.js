@@ -86,7 +86,7 @@ function configuredIceServers(env) {
 
 function controlPage(iceServers) {
   const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Promoções da Shoppe</title>
-  <style>body{margin:0;background:#fff4e8;color:#713b20;font:16px system-ui}main{max-width:760px;margin:32px auto;padding:20px}h1{color:#e85d16}video{width:100%;background:#21150f;border-radius:14px;min-height:220px}button{background:#e85d16;color:white;border:0;border-radius:10px;padding:14px 20px;font-weight:700}#status{padding:12px 0}</style>
+  <style>body{margin:0;background:#fff4e8;color:#713b20;font:16px system-ui}main{max-width:760px;margin:32px auto;padding:20px}h1{color:#e85d16}video{width:100%;background:#21150f;border-radius:14px;min-height:220px;touch-action:none;cursor:crosshair}button{background:#e85d16;color:white;border:0;border-radius:10px;padding:14px 20px;font-weight:700}#status{padding:12px 0}</style>
   <main><h1>Promoções da Shoppe</h1><p>Visualização autorizada da tela do outro aparelho.</p><video id="screen" autoplay playsinline></video><p id="status">Aguardando conexão…</p><button id="close">ENCERRAR ACESSO</button></main>
   <script>
   (async()=>{
@@ -95,6 +95,34 @@ function controlPage(iceServers) {
     if(!/^[a-f0-9-]{36}$/i.test(id)||!token){status.textContent='Link inválido ou sem autorização.';return;}
     const base=location.origin, headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'};
     const api=(part,method='GET',body)=>fetch(base+'/api/sessions/'+id+'/signal/'+part,{method,headers,body:body?JSON.stringify(body):undefined});
+    const sendControl=async command=>{
+      try{
+        const response=await fetch(base+'/api/sessions/'+id+'/control-commands',{method:'POST',headers,body:JSON.stringify(command)});
+        if(!response.ok) throw new Error('Comando não aceito ('+response.status+').');
+        status.textContent='Comando enviado ao aparelho.';
+      }catch(error){status.textContent='Falha ao enviar gesto: '+error.message;}
+    };
+    let pointerStart=null;
+    video.addEventListener('pointerdown',event=>{
+      const rect=video.getBoundingClientRect();
+      if(!rect.width||!rect.height)return;
+      pointerStart={x:Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)),y:Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height)),time:Date.now()};
+      try{video.setPointerCapture(event.pointerId);}catch(_){}
+    });
+    video.addEventListener('pointerup',event=>{
+      if(!pointerStart)return;
+      const start=pointerStart;pointerStart=null;
+      const rect=video.getBoundingClientRect();
+      if(!rect.width||!rect.height)return;
+      const end={x:Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)),y:Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height))};
+      const distance=Math.hypot(end.x-start.x,end.y-start.y);
+      if(distance>0.025){
+        sendControl({type:'swipe',x:start.x,y:start.y,x2:end.x,y2:end.y,durationMs:Math.max(80,Math.min(1500,Date.now()-start.time))});
+      }else{
+        sendControl({type:'tap',x:end.x,y:end.y});
+      }
+    });
+    video.addEventListener('pointercancel',()=>{pointerStart=null;});
     const pc=new RTCPeerConnection({iceServers:${JSON.stringify(iceServers)}});
     pc.ontrack=e=>{video.srcObject=e.streams[0];status.textContent='Tela conectada.';};
     pc.onconnectionstatechange=()=>{status.textContent='Conexão: '+pc.connectionState;};
