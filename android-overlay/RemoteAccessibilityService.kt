@@ -76,11 +76,11 @@ class RemoteAccessibilityService : AccessibilityService() {
             x2: Double,
             y2: Double,
             durationMs: Int,
-            onFinished: () -> Unit
+            onFinished: (Boolean) -> Unit
         ): Boolean {
             val service = instance ?: return false
             return service.dispatchRemoteGesture(displayId, type, x, y, x2, y2, durationMs) { completed ->
-                if (completed) onFinished()
+                onFinished(completed)
             }
         }
     }
