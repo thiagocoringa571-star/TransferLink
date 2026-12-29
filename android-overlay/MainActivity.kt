@@ -1,6 +1,10 @@
 package com.transferlink.app
 
 import android.app.Activity
+import android.os.Build
+import android.hardware.display.DisplayManager
+import android.content.pm.PackageManager
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
@@ -234,6 +238,10 @@ class MainActivity : AppCompatActivity() {
             text = "GERAR LINK DE AUTORIZAÇÃO"
             setOnClickListener { generateAuthorizationLink() }
         })
+        root.addView(Button(this).apply {
+            text = "DIAGNOSTICAR SUPORTE A SEGUNDO DISPLAY"
+            setOnClickListener { diagnoseSecondaryDisplays() }
+        })
         status = TextView(this).apply {
             text = "Gere um link e envie ao celular antigo. A configuração e as permissões serão confirmadas naquele aparelho."
             textSize = 15f
@@ -252,6 +260,73 @@ class MainActivity : AppCompatActivity() {
             })
         }
         setScrollable(root)
+    }
+
+    /**
+     * Diagnóstico somente de leitura: identifica o suporte anunciado pelo aparelho,
+     * displays atualmente disponíveis e a política do Android para iniciar apps
+     * de terceiros em cada display secundário. Não executa gestos nem altera telas.
+     */
+    private fun diagnoseSecondaryDisplays() {
+        val root = baseScreen("Diagnóstico do aparelho", "SUPORTE A SEGUNDO DISPLAY")
+        val report = TextView(this).apply {
+            text = "Analisando os recursos disponíveis neste Android…"
+            textSize = 15f
+            setTextColor(0xFF713B20.toInt())
+            setPadding(0, 12, 0, 20)
+        }
+        root.addView(report)
+        root.addView(Button(this).apply {
+            text = "VOLTAR"
+            setOnClickListener { home() }
+        })
+        setScrollable(root)
+
+        val lines = mutableListOf<String>()
+        val supportsActivities = packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)
+        lines += "Android: \${Build.VERSION.RELEASE} (API \${Build.VERSION.SDK_INT})"
+        lines += "Fabricante/modelo: \${Build.MANUFACTURER} \${Build.MODEL}"
+        lines += "FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS: \${if (supportsActivities) "SIM" else "NÃO"}"
+
+        val displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val displays = displayManager.displays
+        lines += "Displays detectados: \${displays.size}"
+        for (display in displays) {
+            lines += "\nDisplay \${display.displayId}: \${display.name}"
+            lines += "Estado: \${display.state}; flags: \${display.flags}"
+            if (display.displayId == android.view.Display.DEFAULT_DISPLAY) {
+                lines += "Tela principal: SIM"
+                continue
+            }
+            lines += "Tela secundária: SIM"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                for (pkg in listOf("com.shopee.br", "com.whatsapp")) {
+                    val launch = packageManager.getLaunchIntentForPackage(pkg)
+                    if (launch == null) {
+                        lines += "\$pkg: não instalado ou sem atividade de inicialização"
+                    } else {
+                        val allowed = try {
+                            ActivityManager.isActivityStartAllowedOnDisplay(this, display.displayId, launch)
+                        } catch (error: Exception) {
+                            lines += "\$pkg: não foi possível consultar a política (\${error.javaClass.simpleName})"
+                            false
+                        }
+                        lines += "\$pkg: \${if (allowed) "LANÇAMENTO PERMITIDO NESTE DISPLAY" else "LANÇAMENTO BLOQUEADO PELO ANDROID"}"
+                    }
+                }
+            } else {
+                lines += "Política de lançamento de apps: API 29 ou superior necessária para consultar."
+            }
+        }
+        if (!supportsActivities) {
+            lines += "\nRESULTADO: o aparelho não anuncia suporte oficial a atividades em displays secundários."
+        } else if (displays.none { it.displayId != android.view.Display.DEFAULT_DISPLAY }) {
+            lines += "\nRESULTADO: o recurso é anunciado, mas não há display secundário conectado neste momento."
+        } else {
+            lines += "\nRESULTADO: consulte acima a permissão de lançamento de cada aplicativo."
+        }
+        lines += "\nIMPORTANTE: este diagnóstico não prova que apps de terceiros possam ser abertos em um display virtual privado criado por MediaProjection. O Android aplica restrições adicionais a esse cenário; a validação final exige testar no aparelho e na sessão virtual real."
+        report.text = lines.joinToString("\n")
     }
 
     private fun generateAuthorizationLink() {
