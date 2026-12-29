@@ -20,11 +20,17 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import android.util.Base64
 import android.util.DisplayMetrics
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.media.projection.MediaProjection
 import android.view.WindowManager
-import org.webrtc.EglBase
+import android.os.HandlerThread
 import org.webrtc.PeerConnectionFactory
-import org.webrtc.ScreenCapturerAndroid
-import org.webrtc.SurfaceTextureHelper
+import org.webrtc.JavaI420Buffer
+import org.webrtc.VideoFrame
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.PeerConnection
@@ -37,16 +43,23 @@ import org.json.JSONObject
 import androidx.core.app.NotificationCompat
 
 /**
- * Captura consentida via MediaProjection usando a fonte de vídeo WebRTC.
- * Nesta etapa a trilha é criada localmente; o envio remoto ainda depende da
- * negociação PeerConnection autenticada, implementada na próxima etapa.
+ * Captura consentida de um display virtual independente.
+ * O display virtual não espelha a tela física: não é usado AUTO_MIRROR.
+ * A imagem RGBA do ImageReader é convertida para I420 e entregue ao WebRTC.
+ * O lançamento de aplicativos de terceiros nesse display depende de permissões
+ * e suporte do Android/fabricante e será tratado em etapa própria.
  */
 class ScreenCaptureService : Service() {
-    private var eglBase: EglBase? = null
     private var peerFactory: PeerConnectionFactory? = null
-    private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var videoSource: VideoSource? = null
-    private var screenCapturer: ScreenCapturerAndroid? = null
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var imageThread: HandlerThread? = null
+    private var imageHandler: Handler? = null
+    private var captureWidth = 0
+    private var captureHeight = 0
+    private var captureStarted = false
     private var screenTrack: VideoTrack? = null
     private var peerConnection: PeerConnection? = null
     private var activeSessionId: String? = null
@@ -105,35 +118,132 @@ class ScreenCaptureService : Service() {
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-        val width = metrics.widthPixels.coerceAtLeast(1)
-        val height = metrics.heightPixels.coerceAtLeast(1)
+        // I420 exige dimensões pares. Mantemos a resolução do aparelho, sem
+        // criar qualquer superfície que copie o display físico.
+        val width = (metrics.widthPixels.coerceAtLeast(2) / 2) * 2
+        val height = (metrics.heightPixels.coerceAtLeast(2) / 2) * 2
+        captureWidth = width
+        captureHeight = height
 
         PeerConnectionFactory.initialize(
             PeerConnectionFactory.InitializationOptions.builder(applicationContext).createInitializationOptions()
         )
-        val egl = EglBase.create()
-        eglBase = egl
         val factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
         peerFactory = factory
         val source = factory.createVideoSource(true)
         videoSource = source
-        val textureHelper = SurfaceTextureHelper.create(
-            "PromocoesDaShoppeScreenCapture",
-            egl.eglBaseContext
-        )
-        surfaceTextureHelper = textureHelper
-        val capturer = ScreenCapturerAndroid(resultData, object : android.media.projection.MediaProjection.Callback() {
+        source.capturerObserver.onCapturerStarted(true)
+        captureStarted = true
+        screenTrack = factory.createVideoTrack("promocoes-virtual-display-track", source)
+        screenTrack?.setEnabled(true)
+
+        val densityDpi = metrics.densityDpi.coerceAtLeast(1)
+        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        imageReader = reader
+        val thread = HandlerThread("PromocoesVirtualDisplayFrames")
+        thread.start()
+        imageThread = thread
+        val handler = Handler(thread.looper)
+        imageHandler = handler
+        reader.setOnImageAvailableListener({ imageSource ->
+            val image = try { imageSource.acquireLatestImage() } catch (_: Exception) { null }
+            if (image != null) {
+                try { publishI420Frame(image) } catch (_: Exception) { } finally { image.close() }
+            }
+        }, handler)
+
+        val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
+        val projection = projectionManager.getMediaProjection(
+            intentResultCode(resultData), resultData
+        ) ?: throw IllegalStateException("O Android não forneceu a autorização de projeção.")
+        mediaProjection = projection
+        projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 releaseCapture()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
-        })
-        screenCapturer = capturer
-        capturer.initialize(textureHelper, this, source.capturerObserver)
-        capturer.startCapture(width, height, 15)
-        screenTrack = factory.createVideoTrack("promocoes-screen-track", source)
-        screenTrack?.setEnabled(true)
+        }, handler)
+
+        // PUBLIC/PRESENTATION cria um display separado. AUTO_MIRROR é
+        // deliberadamente omitido para não copiar a tela física.
+        val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
+        virtualDisplay = projection.createVirtualDisplay(
+            "PromocoesDaShoppe-Virtual",
+            width,
+            height,
+            densityDpi,
+            flags,
+            reader.surface,
+            null,
+            handler
+        ) ?: throw IllegalStateException("Não foi possível criar o display virtual.")
+    }
+
+    private fun intentResultCode(resultData: Intent): Int {
+        // O código de resultado é recebido separadamente no start intent.
+        return getSharedPreferences("promocoes_runtime", MODE_PRIVATE)
+            .getInt("projection_result_code", Activity.RESULT_CANCELED)
+    }
+
+    private fun publishI420Frame(image: Image) {
+        val source = videoSource ?: return
+        val plane = image.planes.firstOrNull() ?: return
+        val rgba = plane.buffer
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        val width = captureWidth
+        val height = captureHeight
+        if (width < 2 || height < 2 || pixelStride < 4) return
+
+        val frameBuffer = JavaI420Buffer.allocate(width, height)
+        try {
+            val yPlane = frameBuffer.dataY
+            val uPlane = frameBuffer.dataU
+            val vPlane = frameBuffer.dataV
+            val yStride = frameBuffer.strideY
+            val uStride = frameBuffer.strideU
+            val vStride = frameBuffer.strideV
+
+            fun channel(x: Int, y: Int, component: Int): Int {
+                val offset = y * rowStride + x * pixelStride + component
+                return rgba.get(offset).toInt() and 0xFF
+            }
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    val r = channel(x, y, 0)
+                    val g = channel(x, y, 1)
+                    val b = channel(x, y, 2)
+                    val value = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).coerceIn(0, 255)
+                    yPlane.put(y * yStride + x, value.toByte())
+                }
+            }
+            for (y in 0 until height step 2) {
+                for (x in 0 until width step 2) {
+                    var rSum = 0
+                    var gSum = 0
+                    var bSum = 0
+                    for (dy in 0..1) for (dx in 0..1) {
+                        rSum += channel(x + dx, y + dy, 0)
+                        gSum += channel(x + dx, y + dy, 1)
+                        bSum += channel(x + dx, y + dy, 2)
+                    }
+                    val r = rSum / 4
+                    val g = gSum / 4
+                    val b = bSum / 4
+                    val u = (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).coerceIn(0, 255)
+                    val v = (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).coerceIn(0, 255)
+                    val chromaIndex = (y / 2) * uStride + (x / 2)
+                    uPlane.put(chromaIndex, u.toByte())
+                    vPlane.put((y / 2) * vStride + (x / 2), v.toByte())
+                }
+            }
+            val frame = VideoFrame(frameBuffer, 0, System.nanoTime())
+            try { source.capturerObserver.onFrameCaptured(frame) } finally { frame.release() }
+        } finally {
+            frameBuffer.release()
+        }
     }
 
     private fun decryptDeviceToken(): String? {
@@ -370,20 +480,27 @@ class ScreenCaptureService : Service() {
     }
 
     private fun releaseCapture() {
-        try { screenCapturer?.stopCapture() } catch (_: Exception) { }
+        try { virtualDisplay?.release() } catch (_: Exception) { }
+        virtualDisplay = null
+        try { imageReader?.setOnImageAvailableListener(null, null) } catch (_: Exception) { }
+        try { imageReader?.close() } catch (_: Exception) { }
+        imageReader = null
+        try { imageThread?.quitSafely() } catch (_: Exception) { }
+        imageThread = null
+        imageHandler = null
+        try { mediaProjection?.stop() } catch (_: Exception) { }
+        mediaProjection = null
         screenTrack?.setEnabled(false)
         screenTrack?.dispose()
         screenTrack = null
-        screenCapturer?.dispose()
-        screenCapturer = null
-        surfaceTextureHelper?.dispose()
-        surfaceTextureHelper = null
+        if (captureStarted) {
+            try { videoSource?.capturerObserver?.onCapturerStopped() } catch (_: Exception) { }
+            captureStarted = false
+        }
         videoSource?.dispose()
         videoSource = null
         peerFactory?.dispose()
         peerFactory = null
-        eglBase?.release()
-        eglBase = null
     }
 
     override fun onDestroy() {
