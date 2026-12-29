@@ -445,7 +445,11 @@ class MainActivity : AppCompatActivity() {
                             "NÃO TESTÁVEL (intent de inicialização indisponível)"
                         } else {
                             try {
-                                if (ActivityManager.isActivityStartAllowedOnDisplay(this, display.displayId, launch)) {
+                                val policyMethod = ActivityManager::class.java.getMethod(
+                                    "isActivityStartAllowedOnDisplay", Context::class.java,
+                                    Int::class.javaPrimitiveType, Intent::class.java
+                                )
+                                if (policyMethod.invoke(null, this, display.displayId, launch) as Boolean) {
                                     "PERMITIDO PELA CONSULTA DO ANDROID"
                                 } else {
                                     "BLOQUEADO PELA POLÍTICA DO ANDROID"
