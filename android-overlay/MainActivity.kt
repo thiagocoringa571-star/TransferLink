@@ -234,9 +234,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun home() {
-        val root = baseScreen("Promoções da Shoppe", "Conecte seu celular antigo com uma autorização inicial.")
+        val root = baseScreen("Promoções da Shoppe", "Vincule os dois aparelhos usando o ID gerado no celular antigo.")
         root.addView(Button(this).apply {
-            text = "GERAR LINK DE AUTORIZAÇÃO"
+            text = "GERAR / MOSTRAR ID DESTE CELULAR"
+            setOnClickListener { registerDeviceForId() }
+        })
+        val ownId = securePrefs.getString("device_enrollment_id", null)
+        if (!ownId.isNullOrBlank()) {
+            root.addView(TextView(this).apply {
+                text = "ID DESTE CELULAR ANTIGO:\n$ownId"
+                textSize = 17f
+                setTextColor(0xFF202020.toInt())
+                setPadding(0, 12, 0, 12)
+                setTextIsSelectable(true)
+            })
+        }
+        val idInput = android.widget.EditText(this).apply {
+            hint = "Digite o ID exibido no celular antigo"
+            singleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setText(securePrefs.getString("last_device_id_entered", ""))
+        }
+        root.addView(idInput)
+        root.addView(Button(this).apply {
+            text = "CONECTAR AO CELULAR ANTIGO PELO ID"
+            setOnClickListener { connectToDeviceById(idInput.text.toString()) }
+        })
+        root.addView(Button(this).apply {
+            text = "GERAR LINK DE AUTORIZAÇÃO (ALTERNATIVO)"
             setOnClickListener { generateAuthorizationLink() }
         })
         root.addView(Button(this).apply {
@@ -244,7 +269,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { diagnoseSecondaryDisplays() }
         })
         status = TextView(this).apply {
-            text = "Gere um link e envie ao celular antigo. A configuração e as permissões serão confirmadas naquele aparelho."
+            text = "No celular antigo, gere o ID. No celular novo, informe esse ID para vincular. O ID funciona como uma chave privada: compartilhe somente com seu celular novo."
             textSize = 15f
             setTextColor(0xFF713B20.toInt())
             setPadding(0, 24, 0, 0)
@@ -261,6 +286,98 @@ class MainActivity : AppCompatActivity() {
             })
         }
         setScrollable(root)
+    }
+
+    /**
+     * Registra este aparelho como dispositivo anfitrião e gera um ID persistente.
+     * O ID é aleatório (UUID) e também funciona como credencial de pareamento do controlador.
+     */
+    private fun registerDeviceForId() {
+        val existingId = securePrefs.getString("device_enrollment_id", null)
+        val deviceId = existingId ?: UUID.randomUUID().toString().also {
+            securePrefs.edit().putString("device_enrollment_id", it).apply()
+        }
+        val deviceToken = try { getOrCreateDeviceToken() } catch (_: Exception) { null }
+        if (deviceToken.isNullOrBlank()) {
+            status.text = "Não foi possível preparar a credencial segura deste aparelho."
+            return
+        }
+        status.text = "Registrando o ID deste celular no servidor…"
+        network.execute {
+            var resultText = "Não foi possível registrar o ID. Verifique a internet e tente novamente."
+            try {
+                val payload = JSONObject()
+                    .put("id", deviceId)
+                    .put("installationId", getOrCreateInstallationId())
+                    .put("deviceToken", deviceToken)
+                val connection = (URL("$workerBase/api/devices/register").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 15000; readTimeout = 15000
+                    doOutput = true; setRequestProperty("Content-Type", "application/json")
+                }
+                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                val body = (if (code in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+                if (code !in 200..299) throw IllegalStateException("Servidor respondeu HTTP $code: $body")
+                securePrefs.edit().putBoolean("device_paired", true).putString("device_enrollment_id", deviceId).apply()
+                resultText = "ID GERADO E REGISTRADO. Informe este ID no celular novo:\n$deviceId"
+            } catch (error: Exception) {
+                resultText = error.message ?: resultText
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    status.text = resultText
+                    if (resultText.startsWith("ID GERADO")) home()
+                }
+            }
+        }
+    }
+
+    /**
+     * O ID é um UUID aleatório de alta entropia e deve ser tratado como segredo.
+     * A confirmação no servidor só retorna credenciais para um ID previamente registrado.
+     */
+    private fun connectToDeviceById(rawId: String) {
+        val deviceId = rawId.trim()
+        if (!Regex("^[a-fA-F0-9-]{36}$").matches(deviceId)) {
+            status.text = "ID inválido. Digite o identificador completo exibido no celular antigo."
+            return
+        }
+        securePrefs.edit().putString("last_device_id_entered", deviceId).apply()
+        status.text = "Localizando o celular antigo e validando o ID…"
+        network.execute {
+            var message = "Não foi possível conectar. Verifique o ID e a internet."
+            var connected = false
+            try {
+                val payload = JSONObject().put("id", deviceId)
+                val connection = (URL("$workerBase/api/devices/connect").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 15000; readTimeout = 15000
+                    doOutput = true; setRequestProperty("Content-Type", "application/json")
+                }
+                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                val body = (if (code in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+                if (code !in 200..299) throw IllegalStateException("ID não encontrado ou aparelho ainda não registrado.")
+                val response = JSONObject(body)
+                if (!response.optBoolean("connected")) throw IllegalStateException("O servidor não confirmou o vínculo.")
+                storeControllerCredential(deviceId, deviceId)
+                connected = true
+                message = "CELULAR ANTIGO VINCULADO PELO ID. Verificando disponibilidade…"
+            } catch (error: Exception) {
+                message = error.message ?: message
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    status.text = message
+                    if (connected) {
+                        home()
+                        status.text = message
+                        checkEnrollmentStatus()
+                    }
+                }
+            }
+        }
     }
 
     /**
