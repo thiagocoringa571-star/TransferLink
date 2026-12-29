@@ -69,6 +69,7 @@ class ScreenCaptureService : Service() {
     private var activeSessionId: String? = null
     private var signalingStarted = false
     private var remoteIceSeen = 0
+    private var commandPollInFlight = false
     private val signalingHandler = Handler(Looper.getMainLooper())
     private val signalingNetwork = Executors.newSingleThreadExecutor()
     private val pendingTask = object : Runnable { override fun run() { pollPendingSession(); if (activeSessionId == null) signalingHandler.postDelayed(this, 3000) } }
@@ -417,8 +418,76 @@ class ScreenCaptureService : Service() {
                     }
                     remoteIceSeen = candidates.length()
                 }
+                pollAndDispatchControlCommands(sessionId, token)
             } catch (_: Exception) { }
         }
+    }
+
+    /**
+     * Busca comandos autenticados do controlador e os envia ao serviço de
+     * acessibilidade explicitamente habilitado pelo usuário. Os gestos são
+     * direcionados ao display virtual da sessão, nunca ao display físico.
+     */
+    private fun pollAndDispatchControlCommands(sessionId: String, token: String) {
+        if (commandPollInFlight) return
+        commandPollInFlight = true
+        try {
+            val displayId = virtualDisplay?.display?.displayId ?: return
+            val connection = (URL("$workerBase/api/sessions/$sessionId/control-commands").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"; connectTimeout = 6000; readTimeout = 6000
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            connection.disconnect()
+            if (code == 410) {
+                signalingHandler.post { endPeerSessionAndResume() }
+                return
+            }
+            if (code !in 200..299) return
+            val commands = JSONObject(body).optJSONArray("commands") ?: JSONArray()
+            for (i in 0 until commands.length()) {
+                val command = commands.optJSONObject(i) ?: continue
+                val commandId = command.optString("id")
+                if (!commandId.matches(Regex("^[a-fA-F0-9-]{36}$"))) continue
+                val type = command.optString("type")
+                val accepted = when (type) {
+                    "tap", "swipe" -> RemoteAccessibilityService.dispatchRemoteGesture(
+                        displayId = displayId,
+                        type = type,
+                        x = command.optDouble("x", -1.0),
+                        y = command.optDouble("y", -1.0),
+                        x2 = command.optDouble("x2", -1.0),
+                        y2 = command.optDouble("y2", -1.0),
+                        durationMs = command.optInt("durationMs", 350)
+                    ) {
+                        // Só confirma a fila depois que o Android concluir o gesto.
+                        signalingNetwork.execute { acknowledgeControlCommand(sessionId, token, commandId) }
+                    }
+                    else -> false
+                }
+                if (!accepted) break
+            }
+        } catch (_: Exception) {
+            // Mantém comandos não executados na fila para uma nova tentativa.
+        } finally {
+            commandPollInFlight = false
+        }
+    }
+
+    private fun acknowledgeControlCommand(sessionId: String, token: String, commandId: String) {
+        try {
+            val connection = (URL("$workerBase/api/sessions/$sessionId/control-commands/ack").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; connectTimeout = 6000; readTimeout = 6000; doOutput = true
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Content-Type", "application/json")
+            }
+            connection.outputStream.use {
+                it.write(JSONObject().put("commandId", commandId).toString().toByteArray(Charsets.UTF_8))
+            }
+            connection.responseCode
+            connection.disconnect()
+        } catch (_: Exception) { }
     }
 
     private fun endPeerSessionAndResume() {
