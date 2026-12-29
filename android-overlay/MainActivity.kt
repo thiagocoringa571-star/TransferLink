@@ -556,7 +556,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 12, 0, 18)
         })
         root.addView(TextView(this).apply {
-            text = "A acessibilidade é uma autorização necessária para preparar os recursos de navegação do Promoções da Shoppe. A autorização é feita nas configurações oficiais do Android. O controle remoto por toques ainda depende da implementação do serviço de comandos."
+            text = "A acessibilidade permite que o Promoções da Shoppe execute toques e deslizes enviados pelo celular controlador somente dentro da tela virtual da sessão autorizada. Ela não envia gestos para a tela física do aparelho. A autorização é feita nas configurações oficiais do Android."
             textSize = 16f
             setTextColor(0xFF713B20.toInt())
             setPadding(0, 0, 0, 20)
