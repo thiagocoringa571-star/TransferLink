@@ -133,6 +133,39 @@ export default {
     }
 
     try {
+      if (url.pathname === "/api/devices/register" && request.method === "POST") {
+        let input;
+        try { input = await request.json(); } catch { return cors(json({ error: "JSON inválido." }, 400), origin); }
+        const id = String(input?.id || "");
+        const installationId = String(input?.installationId || "");
+        const deviceToken = String(input?.deviceToken || "");
+        if (!validId(id) || !/^[a-f0-9-]{36}$/i.test(installationId) ||
+            deviceToken.length < 32 || deviceToken.length > 128) {
+          return cors(json({ error: "Dados de registro do aparelho inválidos." }, 400), origin);
+        }
+        const enrollmentStore = env.ENROLLMENT_LINKS.get(env.ENROLLMENT_LINKS.idFromName("global"));
+        const registered = await enrollmentStore.fetch("https://enrollment.internal/register-device", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id, installationId, deviceTokenHash: await digest(deviceToken), controllerTokenHash: await digest(id), registeredAt: Date.now() })
+        });
+        if (!registered.ok) return cors(new Response(registered.body, { status: registered.status, headers: JSON_HEADERS }), origin);
+        return cors(json({ registered: true, deviceId: id }), origin);
+      }
+
+      if (url.pathname === "/api/devices/connect" && request.method === "POST") {
+        let input;
+        try { input = await request.json(); } catch { return cors(json({ error: "JSON inválido." }, 400), origin); }
+        const id = String(input?.id || "");
+        if (!validId(id)) return cors(json({ error: "ID inválido." }, 400), origin);
+        const enrollmentStore = env.ENROLLMENT_LINKS.get(env.ENROLLMENT_LINKS.idFromName("global"));
+        const connected = await enrollmentStore.fetch("https://enrollment.internal/connect-device", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id, controllerTokenHash: await digest(id) })
+        });
+        if (!connected.ok) return cors(new Response(connected.body, { status: connected.status, headers: JSON_HEADERS }), origin);
+        return cors(json({ connected: true, enrollmentId: id }), origin);
+      }
+
       if (url.pathname === "/api/enrollment-links" && request.method === "POST") {
         const id = crypto.randomUUID();
         const token = randomToken();
@@ -467,6 +500,40 @@ export class EnrollmentLinkStore {
     if (request.method !== "POST") return json({ error: "Método não permitido." }, 405);
     let input;
     try { input = await request.json(); } catch { return json({ error: "JSON inválido." }, 400); }
+
+    if (url.pathname === "/register-device") {
+      if (!validId(input?.id) || !/^[a-f0-9-]{36}$/i.test(input?.installationId || "") ||
+          !/^[a-f0-9]{64}$/.test(input?.deviceTokenHash || "") ||
+          !/^[a-f0-9]{64}$/.test(input?.controllerTokenHash || "")) {
+        return json({ error: "Dados de registro inválidos." }, 400);
+      }
+      const saved = await this.state.storage.transaction(async txn => {
+        const key = "enroll:" + input.id;
+        const existing = await txn.get(key);
+        if (existing) {
+          // Repetir o registro no mesmo aparelho é seguro; outro aparelho não pode assumir o ID.
+          return existing.installationId === input.installationId &&
+            existing.deviceTokenHash === input.deviceTokenHash &&
+            existing.controllerTokenHash === input.controllerTokenHash;
+        }
+        await txn.put(key, {
+          claimed: true, installationId: input.installationId,
+          deviceTokenHash: input.deviceTokenHash, controllerTokenHash: input.controllerTokenHash,
+          createdAt: input.registeredAt, claimedAt: input.registeredAt, lastSeenAt: input.registeredAt
+        });
+        return true;
+      });
+      return saved ? json({ registered: true }, 201) : json({ error: "Este ID já pertence a outro aparelho." }, 409);
+    }
+
+    if (url.pathname === "/connect-device") {
+      const record = await this.state.storage.get("enroll:" + input?.id);
+      if (!record || record.claimed !== true || !input?.controllerTokenHash ||
+          record.controllerTokenHash !== input.controllerTokenHash) {
+        return json({ error: "ID não encontrado ou aparelho não registrado." }, 404);
+      }
+      return json({ connected: true, paired: true });
+    }
 
     if (url.pathname === "/create") {
       if (!validId(input?.id) || typeof input?.tokenHash !== "string" ||
