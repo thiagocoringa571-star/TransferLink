@@ -102,7 +102,7 @@ class ScreenCaptureService : Service() {
         }
 
         try {
-            startCapture(resultData)
+            startCapture(resultData, resultCode)
             heartbeatHandler.removeCallbacks(heartbeatTask)
             heartbeatHandler.post(heartbeatTask)
             signalingHandler.post(pendingTask)
@@ -114,7 +114,7 @@ class ScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startCapture(resultData: Intent) {
+    private fun startCapture(resultData: Intent, resultCode: Int) {
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
@@ -154,7 +154,7 @@ class ScreenCaptureService : Service() {
 
         val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
         val projection = projectionManager.getMediaProjection(
-            intentResultCode(resultData), resultData
+            resultCode, resultData
         ) ?: throw IllegalStateException("O Android não forneceu a autorização de projeção.")
         mediaProjection = projection
         projection.registerCallback(object : MediaProjection.Callback() {
@@ -179,12 +179,6 @@ class ScreenCaptureService : Service() {
             null,
             handler
         ) ?: throw IllegalStateException("Não foi possível criar o display virtual.")
-    }
-
-    private fun intentResultCode(resultData: Intent): Int {
-        // O código de resultado é recebido separadamente no start intent.
-        return getSharedPreferences("promocoes_runtime", MODE_PRIVATE)
-            .getInt("projection_result_code", Activity.RESULT_CANCELED)
     }
 
     private fun publishI420Frame(image: Image) {
