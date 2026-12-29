@@ -1,6 +1,12 @@
 name: Deploy TransferLink Cloudflare Worker
 
 on:
+  push:
+    branches:
+      - promocoes-da-shoppe-mvp
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/deploy-cloudflare.yml"
   workflow_dispatch:
 
 jobs:
@@ -24,3 +30,24 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: cloudflare
+      - name: Verify enrollment-link creation endpoint
+        env:
+          WORKER_URL: https://transferlink-relay.promocoesshoppbr.workers.dev
+        run: |
+          response="$(curl --silent --show-error --fail-with-body --retry 5 --retry-delay 3 \
+            -X POST "$WORKER_URL/api/enrollment-links" \
+            -H "Content-Type: application/json" \
+            --data '{}')"
+          node -e '
+            const result = JSON.parse(process.argv[1]);
+            if (typeof result.authorizationUrl !== "string" ||
+                typeof result.controllerToken !== "string" ||
+                typeof result.enrollmentId !== "string" ||
+                !result.authorizationUrl.startsWith("https://") ||
+                result.controllerToken.length < 32 ||
+                !/^[a-f0-9-]{36}$/i.test(result.enrollmentId)) {
+              console.error("Resposta inválida do endpoint de autorização.");
+              process.exit(1);
+            }
+            console.log("Endpoint de autorização respondeu corretamente.");
+          ' "$response"

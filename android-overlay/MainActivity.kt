@@ -495,7 +495,10 @@ class MainActivity : AppCompatActivity() {
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                 val body = stream.bufferedReader().use { it.readText() }
                 connection.disconnect()
-                if (code !in 200..299) throw IllegalStateException("Servidor respondeu HTTP $code")
+                if (code !in 200..299) {
+                    val detail = body.replace(Regex("\\s+"), " ").take(220)
+                    throw IllegalStateException("Servidor respondeu HTTP $code${if (detail.isNotBlank()) ": $detail" else ""}")
+                }
                 val response = JSONObject(body)
                 val link = response.optString("authorizationUrl")
                 val controllerToken = response.optString("controllerToken")
@@ -514,7 +517,10 @@ class MainActivity : AppCompatActivity() {
                     startActivity(Intent.createChooser(share, "Enviar link de autorização"))
                 }
             } catch (error: Exception) {
-                runOnUiThread { status.text = "Não foi possível gerar o link. Verifique a conexão e se o serviço está atualizado." }
+                val detail = (error.message ?: error.javaClass.simpleName).replace(Regex("\\s+"), " ").take(260)
+                runOnUiThread {
+                    status.text = "Falha ao gerar o link: $detail"
+                }
             }
         }
     }
